@@ -19,8 +19,12 @@ Issue-first planning needs one durable, GitHub-native model rather than competin
 
 GitHub Issues own current work and deferred follow-up. Milestones group
 release and roadmap intent, labels classify work, and ADRs record durable
-architecture decisions. The public roadmap uses a curated, public-safe subset
-of issue and milestone information.
+architecture decisions.
+
+[SecPal/secpal.app#485](https://github.com/SecPal/secpal.app/issues/485)
+superseded only the clause about publishing a curated roadmap on the company
+and product website. The website presents durable domain focus. Issues and
+milestones continue to hold internal product planning.
 
 GitHub-native parent/sub-issue relationships own containment. A native dependency
 blocks only the work that actually requires it. Native sibling order gives a
