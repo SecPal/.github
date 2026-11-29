@@ -27,13 +27,15 @@ owns relationship and delivery semantics.
 | Product UI                                                    | `frontend`   |
 | Shared API contracts                                          | `contracts`  |
 | Android and native integration                                | `android`    |
-| Public website and roadmap                                    | `secpal.app` |
+| Public company and product website                            | `secpal.app` |
 | Portable self-hosting and deployment contracts                | `deployment` |
 | Private Managed operation and policy                          | `operations` |
 | Shared governance, cross-repository planning and architecture | `.github`    |
 
-Public roadmap content uses a curated subset of issues and milestones suitable
-for publication. Follow the repository's instructions for code and documentation.
+Keep product planning in GitHub issues and milestones. The
+[website decision](https://github.com/SecPal/secpal.app/issues/485) replaced the
+public product roadmap with the site's durable
+[domain focus](product-positioning.md#company-and-product-website).
 
 Signed commit verification is enforced by CI.
 English-only GitHub communication remains reviewer-enforced for now.

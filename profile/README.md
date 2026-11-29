@@ -12,10 +12,10 @@ security. We build for security service providers, professional security
 operations and their customers. SecPal aims to connect the operational and
 administrative work these teams do every day.
 
-The SecPal product family includes the main product, SecPal, and the planned
-specialist products SecPal Assure and SecPal Visit. SecPal is in active
-development and remains pre-1.0. See the
-[current product direction](https://github.com/SecPal/.github/blob/main/docs/product-positioning.md#current-direction)
+The SecPal product family includes the main product, SecPal, and the approved
+specialist-product identities SecPal Assure and SecPal Visit. SecPal is in
+active development. See the
+[product positioning contract](https://github.com/SecPal/.github/blob/main/docs/product-positioning.md)
 and the [public status guide](https://github.com/SecPal/.github/blob/main/docs/public-status-semantics.md)
 for how SecPal substantiates capability and availability claims.
 

@@ -125,12 +125,11 @@ accumulating feature volume on structures already known to be wrong. Accepted
 architecture can evidence this project direction, but acceptance of an ADR does
 not prove that its target architecture has been implemented.
 
-### Honest Pre-1.0 Evolution
+### Active Development
 
-SecPal is under active development and remains pre-1.0. Architecture, domain
-modelling, and implementation may change materially during this period. This is
-a stable statement about project maturity, not an apology and not permission to
-present intent as delivered capability.
+SecPal is under active development. Architecture, domain modelling, and
+implementation may change during this period. Use accurate version information
+in technical sources where it is relevant.
 
 ### Open Source and Independent Operation
 
@@ -195,13 +194,21 @@ domain, architecture, implementation, and planning processes. Public wording
 MUST NOT convert them into permanent positioning commitments or guaranteed
 delivery.
 
-### Current Direction
+## Company and Product Website
 
-SecPal currently prioritizes personnel and site management, followed by the
-guard book and working-time capture as separate domains. Guard tours and
-scheduling follow according to operational need. SecPal Assure and SecPal Visit
-are intended to follow incrementally. These priorities describe product
-direction and can change as needs and evidence develop.
+[SecPal/secpal.app#485](https://github.com/SecPal/secpal.app/issues/485) defines
+the website's presentation of SecPal as an organization and its main product,
+also named SecPal. The German heading is exactly **Sicherheit organisieren**
+with no terminal punctuation. The official slogan remains
+`SecPal – A guard's best friend`. Describe active development in factual terms
+and omit version-maturity explanations and promotional experience claims.
+
+Present personnel, sites, operational security, and organization as durable
+domains of development. The website has no public product roadmap, feature
+schedule, or availability promises. Keep internal priorities in the
+[planning process](planning.md). The website focuses on the main product.
+SecPal Assure and SecPal Visit retain their approved strategic identities.
+Their announcement is outside the current website presentation.
 
 ## Relationship to Existing Authorities
 

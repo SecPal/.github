@@ -402,20 +402,17 @@ Native issue and PR state describes delivery activity within its actual scope:
 
 Board positions, labels and ordering do not establish stronger product claims.
 
-## 5. Public roadmap and product wording
+## 5. Public product wording
 
-A curated public roadmap may translate internal evidence into product-quality
-prose without publishing the raw graph. Each statement still needs the
-appropriate class:
+Public product wording uses the appropriate evidence class for each statement:
 
 - **foundation work** may be Accepted Architecture, Planned / Tracked Work,
   Active Implementation, Implemented in Source, or a combination, but the
   wording MUST say which fact matters;
 - **implemented capability** requires Implemented in Source evidence and must
   preserve its delivered scope;
-- **project active-development / pre-1.0 context**, including the stable
-  statement that SecPal is under active development and remains pre-1.0, is
-  governed by the product-positioning contract. It describes overall project
+- **project active-development context** is governed by the product-positioning
+  contract. It describes overall project
   maturity and continuing evolution. It does not imply that every product domain or any
   named feature or issue is active, continuous commit activity, proximity to a
   release, or production readiness;
@@ -426,7 +423,7 @@ appropriate class:
 - **exploration** remains Qualification / PoC / Exploration unless its owning
   authority explicitly changes.
 
-Display order, “now / next / later” grouping, and narrative flow MUST NOT be
+Display order and narrative flow MUST NOT be
 treated as fixed dates, guaranteed sequence, guaranteed delivery, or evidence
 that later items are blocked by earlier ones. Public authors may omit volatile
 internal mechanics, but omission cannot turn a direction or preference into a
@@ -473,16 +470,13 @@ likewise illustrates that current API-facing documentation has an owning
 reconciliation contract; an open owner does not itself prove active execution or
 completion.
 
-### Curated roadmap order on `secpal.app`
+### Durable domain focus on `secpal.app`
 
-[SecPal/secpal.app#61](https://github.com/SecPal/secpal.app/issues/61) records
-that the roadmap is curated public copy rather than a direct rendering of issue
-state. Its current “Now / Next / Later” presentation can be translated only
-through current evidence: a named “Now” item described as actively in
-development needs Active Implementation evidence, “Next” may express Planned /
-Tracked Work but not guaranteed order, and “Later” may be Product Direction or
-Qualification / PoC / Exploration. Display order cannot establish a guaranteed
-sequence such as scheduling, then OWKS, then contracts.
+[SecPal/secpal.app#485](https://github.com/SecPal/secpal.app/issues/485)
+superseded the curated website roadmap. The
+[website's durable domains](product-positioning.md#company-and-product-website)
+express Product Direction. Claims about a named capability's implementation
+or availability still require their own evidence.
 
 ## Scope boundary
 
