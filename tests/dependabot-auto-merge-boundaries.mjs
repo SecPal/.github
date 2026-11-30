@@ -602,6 +602,29 @@ test("classifies unchanged official PHP tags as explicit digest refreshes", asyn
   );
 });
 
+test("digest-only admission preserves the Node builder tag", async () => {
+  const current = "26.13.1-bookworm-slim";
+  for (const [candidate, expected] of [
+    [current, "digest-refresh"],
+    ["26.13.2-bookworm-slim", undefined],
+    ["26.14.0-bookworm-slim", undefined],
+    ["26.13.1-bookworm", undefined],
+  ]) {
+    const fixture = dockerFixture(
+      [current, candidate],
+      ["Containerfile"],
+      "26",
+      "-bookworm-slim",
+      false,
+      "library/node"
+    );
+    const rules = JSON.parse(fixture.env.DOCKER_RULES);
+    rules[0].digestRefreshOnly = true;
+    fixture.env.DOCKER_RULES = JSON.stringify(rules);
+    assert.equal(await verifySource(fixture), expected);
+  }
+});
+
 test("rejects RC image versions and unsupported Nginx lines", async () => {
   assert.equal(
     await verifySource(
@@ -962,8 +985,8 @@ function sharedPin({
     [
       {
         dependencyName: full,
-        newVersion: nextRef,
-        prevVersion: oldRef,
+        newVersion: release ? "1.1.1" : nextRef,
+        prevVersion: release ? "1.1.0" : oldRef,
         packageEcosystem: "github_actions",
         dependencyGroup: "",
       },
@@ -1303,9 +1326,27 @@ test("a release with an attested exact SHA can adopt a compatible dependency imp
   assert.equal(await verifySource({ ...fixture, output: "verified" }), "true");
 });
 
-test("an immutable release cannot confer merge authority or justify a no-op", async () => {
+test("an attested release with numeric metadata admits an unchanged closure", async () => {
   const fixture = qualifiedSharedRelease();
-  assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+  const updateType = await verifySource(fixture);
+  assert.equal(updateType, "version-update:semver-patch");
+  assert.equal(
+    await verifySource({ ...fixture, output: "shared-classification" }),
+    "VERIFIED_NO_OP"
+  );
+  assert.equal(await verifySource({ ...fixture, output: "verified" }), "true");
+  assert.equal(
+    eligible({
+      PACKAGE_ECOSYSTEM: "github_actions",
+      SOURCE_UPDATE_TYPE: updateType,
+      UPDATE_TYPE_RAW: updateType,
+    }),
+    "true"
+  );
+});
+
+test("an immutable release cannot confer merge authority", async () => {
+  const fixture = qualifiedSharedRelease();
   addSharedBlob(
     fixture,
     ".github/workflows/reusable-markdown-lint.yml",
@@ -1323,6 +1364,33 @@ test("an immutable release cannot confer merge authority or justify a no-op", as
     "AUTHORITY_CHANGED"
   );
   assert.equal(await verifySource({ ...authority, output: "verified" }), "false");
+});
+
+test("release metadata must identify the annotated release or exact pin", async () => {
+  for (const [prevVersion, newVersion, expected] of [
+    ["v1.1.0", "v1.1.1", "true"],
+    ["1".repeat(40), "2".repeat(40), "true"],
+    ["1.1.2", "1.1.1", "false"],
+    ["1.1.0", "1.1.2", "false"],
+    ["1.1.0", "1.1.01", "false"],
+    ["1.1.0", "1.1.1-rc.1", "false"],
+    ["1.1.0", "2".repeat(39), "false"],
+  ]) {
+    const fixture = qualifiedSharedRelease();
+    const dependencies = JSON.parse(fixture.env.VERIFIED_DEPENDENCIES);
+    const original = dependencies[0].newVersion;
+    Object.assign(dependencies[0], { prevVersion, newVersion });
+    fixture.env.VERIFIED_DEPENDENCIES = JSON.stringify(dependencies);
+    fixture.commits[0].commit.message = fixture.commits[0].commit.message.replace(
+      `dependency-version: ${original}`,
+      `dependency-version: ${JSON.stringify(newVersion)}`
+    );
+    assert.equal(
+      await verifySource({ ...fixture, output: "verified" }),
+      expected,
+      `${prevVersion} -> ${newVersion}`
+    );
+  }
 });
 
 test("a release with a missing or mismatched attestation, tag, or immutability fails closed", async () => {

@@ -46,9 +46,8 @@ implementation changes to reviewed read-only workflow closures can enroll in nat
 auto-merge under the caller's policy. The consumer's required checks still
 decide whether GitHub can merge. Composite actions inherit the calling job’s
 authority. The repository scanner stays in the security-sensitive review scope.
-A qualified release with an unchanged closure
-does not enroll. During migration the existing legacy no-op policy applies to
-unannotated pins.
+A qualified release with an unchanged closure uses the same patch or minor
+admission policy. Unannotated pins retain the legacy verified no-op path.
 
 Keep the merge workflow, its caller, and security-sensitive authority changes
 on the independently reviewed path. The already trusted verifier never admits
