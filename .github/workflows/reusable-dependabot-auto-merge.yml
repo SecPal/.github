@@ -74,7 +74,7 @@ on:
         type: string
         default: ""
       docker-rules:
-        description: "Explicit image, Containerfile paths, numeric release line, tag suffix, digestRefresh opt-in and enforceLine opt-in"
+        description: "Explicit image, Containerfile paths, numeric release line, tag suffix, digestRefresh, digestRefreshOnly, and enforceLine opt-ins"
         type: string
         default: "[]"
       merge-method:
@@ -333,6 +333,11 @@ jobs:
               const prefix = 'SecPal/.github/';
               const digest = /^[a-f0-9]{40}$/;
               const releaseVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+              // Dependabot metadata may omit the v used in release annotations.
+              const toReleaseTag = version =>
+                typeof version === 'string' && numeric.test(version)
+                  ? 'v' + version.replace(/^v/, '') : null;
+              const matchesPin = (version, tag, sha) => version === sha || toReleaseTag(version) === tag;
               const workflowPath = /^\.github\/workflows\/[a-z0-9_-]+\.ya?ml$/;
               const actionPath = /^\.github\/actions\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+$/;
               const authorityWorkflow = '.github/workflows/reusable-dependabot-auto-merge.yml';
@@ -364,7 +369,7 @@ jobs:
                 const { dependencyName: name, newVersion, packageEcosystem } = item;
                 const path = name.slice(prefix.length);
                 if (!name.startsWith(prefix) || (!workflowPath.test(path) && !actionPath.test(path)) ||
-                    (!digest.test(newVersion) && !releaseVersion.test(newVersion)) || packageEcosystem !== 'github_actions' || dependencies.has(name)) return;
+                    typeof newVersion !== 'string' || (!digest.test(newVersion) && !toReleaseTag(newVersion)) || packageEcosystem !== 'github_actions' || dependencies.has(name)) return;
                 dependencies.set(name, { ...item, path });
               }
               if (commits[0].parents[0].sha !== pr.base.sha || files.some(file =>
@@ -580,8 +585,8 @@ jobs:
                   const qualified = releaseVersion.test(oldTag) || releaseVersion.test(newTag);
                   if (qualified) {
                     if (dependencies.size !== 1 || !releaseVersion.test(oldTag) || !releaseVersion.test(newTag) ||
-                        ![newRef, newTag].includes(item.newVersion) ||
-                        (item.prevVersion && ![oldRef, oldTag].includes(item.prevVersion))) return;
+                        !matchesPin(item.newVersion, newTag, newRef) ||
+                        (item.prevVersion && !matchesPin(item.prevVersion, oldTag, oldRef))) return;
                     releaseUpdate = classify(oldTag, newTag);
                     if (!releaseUpdate || !await verifyRelease(oldTag, oldRef) || !await verifyRelease(newTag, newRef)) return;
                     lines[index] = before[1] + proposedUse + before[3] + newTag + before[5];
@@ -608,7 +613,7 @@ jobs:
               if (seen.size !== dependencies.size || [...seen.values()].some(use => !use.changed)) return;
               sharedClassification = result;
               if (result === 'IMPLEMENTATION_CHANGED') updateType = releaseUpdate;
-              if (!releaseUpdate && result === 'VERIFIED_NO_OP') updateType = 'shared-sha-no-op';
+              if (result === 'VERIFIED_NO_OP') updateType = releaseUpdate || 'shared-sha-no-op';
             }
             if (wrapperPath || ['pre_commit', 'docker'].includes(ecosystem)) {
               if (commits[0].parents[0].sha !== pr.base.sha || files.length !== signedDependencies.length ||
@@ -731,7 +736,8 @@ jobs:
                 const from = /^FROM docker\.io\/([a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+):([A-Za-z0-9_.-]+)@(sha256:[a-f0-9]{64})(?: AS ([A-Za-z0-9_-]+))?$/;
                 const old = from.exec(first.before), next = from.exec(first.after);
                 if (!old || !next || old[1] !== dockerRule.image || next[1] !== old[1] ||
-                    old[3] === next[3] || old[4] !== next[4]) return;
+                    old[3] === next[3] || old[4] !== next[4] ||
+                    (dockerRule.digestRefreshOnly === true && old[2] !== next[2])) return;
                 const suffix = dockerRule.suffix;
                 const version = tag => tag.endsWith(suffix) ? tag.slice(0, tag.length-suffix.length) : '';
                 const oldVersion = version(old[2]), newVersion = version(next[2]);
@@ -749,7 +755,9 @@ jobs:
                     : 'a version outside the supported release line';
                   policyRejection = `Docker image ${next[1]}:${next[2]} uses ${reason}. Expected stable ${dockerRule.line} with suffix ${suffix || '(none)'}.`;
                 } else {
-                  updateType = old[2] === next[2] && dockerRule.digestRefresh === true ? 'digest-refresh' : classify(oldVersion, newVersion);
+                  updateType = old[2] === next[2] &&
+                    (dockerRule.digestRefresh === true || dockerRule.digestRefreshOnly === true)
+                    ? 'digest-refresh' : classify(oldVersion, newVersion);
                   const signedType = updateType === 'digest-refresh' ? 'version-update:semver-patch' : updateType;
                   if (!updateType || verifiedDependencies.some(dep => dep.updateType !== signedType)) return;
                 }
