@@ -52,7 +52,9 @@ admission policy. Unannotated pins retain the legacy verified no-op path.
 For released-artifact vulnerability re-evaluation, compare the workflow, both
 Python entry points, requirements, validation schemas, triage policy and reviewed
 VEX manifests. A change to this credentialed closure requires independent
-review. Manifest Coverage treats lockfile changes and version changes to its
+review. The no-op proof binds the isolated workflow and Python implementation to
+the reviewed verifier revision. Historical execution outside that proof follows
+independent review. Manifest Coverage treats lockfile changes and version changes to its
 existing npm development dependencies as implementation changes. Changes to
 the workflow, guard, catalog or npm installation configuration require
 independent review.
