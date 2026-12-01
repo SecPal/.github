@@ -263,7 +263,7 @@ jobs:
                   ['web-flow', 'dependabot[bot]'].includes(commit.committer?.login) &&
                   commit.commit.verification?.verified === true && commit.parents.length === 1)) return;
             // fetch-metadata can calculate a missing class using a mutable PR
-            // title. Use the signed class or derive it from verified hook refs.
+            // title. Derive absent classes only in the exact-source paths below.
             const proof = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
               begin
                 input = JSON.parse(STDIN.read)
@@ -278,6 +278,7 @@ jobs:
                     dependency.is_a?(Hash) && expected.is_a?(Hash) &&
                       dependency['dependency-name'] == expected['dependencyName'] &&
                       (%w[pre_commit shared_sha].include?(input.fetch('ecosystem')) ||
+                        (input.fetch('ecosystem') == 'npm_and_yarn' && !dependency.key?('update-type')) ||
                         (types.include?(dependency['update-type']) && dependency['update-type'] == expected['updateType'])) &&
                       (!%w[pip pre_commit docker gradle gradle_wrapper shared_sha].include?(input.fetch('ecosystem')) ||
                         (dependency['dependency-version'].is_a?(String) && dependency['dependency-version'] == expected['newVersion'])) &&
@@ -315,6 +316,66 @@ jobs:
               const { data } = await github.rest.git.getTree({ ...repository, tree_sha: commit.tree.sha, recursive: '1' });
               return data?.truncated === false ? new Map(data.tree.map(entry => [entry.path, entry])) : null;
             };
+            let updateType;
+            const npmNeedsType = ecosystem === 'npm_and_yarn' &&
+              signedDependencies.some(item => !Object.hasOwn(item, 'update-type'));
+            if (npmNeedsType) {
+              const [signed] = signedDependencies, [metadata] = verifiedDependencies, [file] = files;
+              const name = signed['dependency-name'];
+              const version = signed['dependency-version'];
+              const group = Object.hasOwn(signed, 'dependency-group') ? signed['dependency-group'] : '';
+              if (signedDependencies.length !== 1 || files.length !== 1 ||
+                  commits[0].parents[0].sha !== pr.base.sha ||
+                  signed['dependency-type'] !== 'indirect' || metadata.dependencyType !== 'indirect' ||
+                  metadata.packageEcosystem !== ecosystem || metadata.dependencyGroup !== group ||
+                  typeof group !== 'string' || typeof name !== 'string' ||
+                  !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name) ||
+                  typeof version !== 'string' || version !== metadata.newVersion ||
+                  !prefixes.some(prefix => file.filename === prefix + 'package-lock.json') ||
+                  file.status !== 'modified' || file.previous_filename || !/^[a-f0-9]{40}$/.test(file.sha)) return;
+              const [baseTree, headTree] = await Promise.all([treeAt(pr.base.sha), treeAt(expected)]);
+              const manifest = file.filename.replace(/package-lock\.json$/, 'package.json');
+              const oldLock = baseTree?.get(file.filename), newLock = headTree?.get(file.filename);
+              const manifestEntry = baseTree?.get(manifest), headManifest = headTree?.get(manifest);
+              if (oldLock?.mode !== '100644' || newLock?.mode !== '100644' || newLock.sha !== file.sha ||
+                  manifestEntry?.mode !== '100644' || headManifest?.mode !== '100644' ||
+                  manifestEntry.sha !== headManifest.sha) return;
+              const [before, after, packageJson] = await Promise.all([
+                readExact(file.filename, pr.base.sha, oldLock.sha),
+                readExact(file.filename, expected, newLock.sha),
+                readExact(manifest, pr.base.sha, manifestEntry.sha),
+              ]);
+              if (!before || !after || !packageJson) return;
+              try {
+                const lock = JSON.parse(before), proposal = JSON.parse(after), manifest = JSON.parse(packageJson);
+                const serialize = value => JSON.stringify(value, null, 2) + '\n';
+                // Require an unambiguous npm v3 lockfile and an unchanged package graph.
+                if (lock.lockfileVersion !== 3 || serialize(lock) !== before || !lock.packages?.['']) return;
+                const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+                if ([lock.packages[''], manifest].some(root => sections.some(section =>
+                    Object.hasOwn(root[section] ?? {}, name)))) return;
+                const path = `node_modules/${name}`;
+                const old = lock.packages[path], next = proposal.packages?.[path];
+                const tarball = name.split('/').at(-1);
+                const registryRecord = entry => {
+                  if (typeof entry?.version !== 'string' || entry.version.startsWith('v') ||
+                      !numeric.test(entry.version) || entry.link || (entry.name && entry.name !== name) ||
+                      entry.resolved !== `https://registry.npmjs.org/${name}/-/${tarball}-${entry.version}.tgz` ||
+                      typeof entry.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity)) return false;
+                  const digest = Buffer.from(entry.integrity.slice(7), 'base64');
+                  return entry.integrity === 'sha512-' + digest.toString('base64');
+                };
+                if (!registryRecord(old) || !registryRecord(next) || old.integrity === next.integrity ||
+                    next.version !== version) return;
+                const type = classify(old.version, next.version);
+                if (!type) return;
+                Object.assign(old, { version: next.version, resolved: next.resolved, integrity: next.integrity });
+                if (serialize(lock) !== after) return;
+                updateType = type;
+              } catch {
+                return;
+              }
+            }
             if (ecosystem === 'gradle' && !isWrapper) {
               if (commits[0].parents[0].sha !== pr.base.sha || files.some(file =>
                 file.status !== 'modified' || file.previous_filename || !/^[a-f0-9]{40}$/.test(file.sha))) return;
@@ -325,7 +386,6 @@ jobs:
                   old.sha === next.sha || next.sha !== file.sha;
               })) return;
             }
-            let updateType;
             let policyRejection;
             let sharedClassification;
             if (shared) {
@@ -880,6 +940,13 @@ jobs:
               return;
             }
             if (updateType) core.setOutput('update-type', updateType);
+            if (npmNeedsType) {
+              core.setOutput('updated-dependencies', JSON.stringify([{
+                dependencyGroup: verifiedDependencies[0].dependencyGroup,
+                packageEcosystem: ecosystem,
+                updateType,
+              }]));
+            }
             core.setOutput('base', pr.base.sha);
             core.setOutput('workflow-write', files.some(file =>
               file.filename.startsWith('.github/workflows/') ||
@@ -899,7 +966,7 @@ jobs:
           MAINTAINER_CHANGES: ${{ steps.metadata.outputs.maintainer-changes }}
           UPDATE_TYPE_RAW: ${{ steps.source.outputs.update-type || steps.metadata.outputs.update-type }}
           SOURCE_UPDATE_TYPE: ${{ steps.source.outputs.update-type }}
-          UPDATED_DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.source.outputs.updated-dependencies || steps.metadata.outputs.updated-dependencies-json }}
           PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           PREVIOUS_VERSION: ${{ steps.metadata.outputs.previous-version }}
           NEW_VERSION: ${{ steps.metadata.outputs.new-version }}
