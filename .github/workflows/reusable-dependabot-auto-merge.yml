@@ -460,14 +460,17 @@ jobs:
               const reviewed = await getTree(verifier);
               if (!reviewed) return;
               const verifiedReleases = new Map();
-              const verifyRelease = async (tag, sha) => {
-                if (verifiedReleases.has(tag)) return verifiedReleases.get(tag) === sha;
+              const verifyRelease = async (tag, expectedSha) => {
+                const cached = verifiedReleases.get(tag);
+                if (cached) return !expectedSha || cached === expectedSha ? cached : null;
                 try {
                   const { data: release } = await github.rest.repos.getReleaseByTag({ ...upstream, tag });
-                  if (release.tag_name !== tag || release.target_commitish !== sha || release.immutable !== true ||
-                      release.draft !== false || release.prerelease !== false) return false;
+                  const sha = release.target_commitish;
+                  if (release.tag_name !== tag || typeof sha !== 'string' || !digest.test(sha) ||
+                      (expectedSha && sha !== expectedSha) || release.immutable !== true ||
+                      release.draft !== false || release.prerelease !== false) return null;
                   const { data: ref } = await github.rest.git.getRef({ ...upstream, ref: 'tags/' + tag });
-                  if (ref.object?.type !== 'commit' || ref.object.sha !== sha) return false;
+                  if (ref.object?.type !== 'commit' || ref.object.sha !== sha) return null;
                   const repoName = upstream.owner + '/' + upstream.repo;
                   const result = require('node:child_process').execFileSync('gh',
                     ['release', 'verify', tag, '--repo', repoName, '--format', 'json'],
@@ -477,11 +480,11 @@ jobs:
                   if (statement?.predicateType !== 'https://in-toto.io/attestation/release/v0.2' ||
                       statement.predicate?.repository !== repoName || statement.predicate.tag !== tag ||
                       statement.predicate.databaseId !== String(release.id) ||
-                      subject?.length !== 1 || subject[0].digest?.sha1 !== sha) return false;
+                      subject?.length !== 1 || subject[0].digest?.sha1 !== sha) return null;
                   verifiedReleases.set(tag, sha);
-                  return true;
+                  return sha;
                 } catch {
-                  return false;
+                  return null;
                 }
               };
               const same = (left, right) => left?.mode === right?.mode && left?.sha === right?.sha;
@@ -645,10 +648,17 @@ jobs:
                   const qualified = releaseVersion.test(oldTag) || releaseVersion.test(newTag);
                   if (qualified) {
                     if (dependencies.size !== 1 || !releaseVersion.test(oldTag) || !releaseVersion.test(newTag) ||
-                        !matchesPin(item.newVersion, newTag, newRef) ||
                         (item.prevVersion && !matchesPin(item.prevVersion, oldTag, oldRef))) return;
                     releaseUpdate = classify(oldTag, newTag);
                     if (!releaseUpdate || !await verifyRelease(oldTag, oldRef) || !await verifyRelease(newTag, newRef)) return;
+                    if (!matchesPin(item.newVersion, newTag, newRef)) {
+                      // A native refresh can leave a signed version from an intermediate release.
+                      const metadataTag = toReleaseTag(item.newVersion);
+                      if (!metadataTag || !classify(oldTag, metadataTag) || !classify(metadataTag, newTag)) return;
+                      const metadataRef = await verifyRelease(metadataTag);
+                      if (!metadataRef || metadataRef === oldRef || metadataRef === newRef ||
+                          !await isAncestor(oldRef, metadataRef) || !await isAncestor(metadataRef, newRef)) return;
+                    }
                     lines[index] = before[1] + proposedUse + before[3] + newTag + before[5];
                   } else {
                     if (!digest.test(item.newVersion) || oldRef === item.newVersion ||
