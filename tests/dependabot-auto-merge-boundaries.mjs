@@ -1085,7 +1085,7 @@ function sharedPin({
       ...scannerSources.map(([path, sha]) => ({ path, sha, mode: "100644" })),
     ],
   };
-  if (isReusableWorkflow) {
+  if (isReusableWorkflow && !releaseTag) {
     const blob = spawnSync(
       "git",
       ["rev-parse", `618d818048480b4386cdf82a8cbbc5195351faf1:${dependency}`],
@@ -1528,6 +1528,119 @@ test("stale signed metadata leaves changed shared authority ineligible", async (
     "AUTHORITY_CHANGED"
   );
   assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+});
+
+test("Manifest Coverage separates the npm installation from exception authority", async () => {
+  const workflow = ".github/workflows/reusable-dependabot-manifest-coverage.yml";
+  const guard = "scripts/secpal-dependabot-manifest-coverage.mjs";
+  const fixture = qualifiedSharedRelease(workflow, staleSharedMetadata);
+  const newRef = "2".repeat(40);
+  const manifest = (version, extra = {}) =>
+    JSON.stringify({ devDependencies: { "markdownlint-cli": version }, ...extra });
+  for (const ref of ["1".repeat(40), newRef]) {
+    for (const path of [
+      "package-lock.json",
+      guard,
+      "policies/dependabot-manifest-catalog-v1.json",
+    ]) {
+      addSharedBlob(fixture, path, `reviewed ${path}`, ref);
+    }
+    addSharedBlob(fixture, "package.json", manifest("0.50.0"), ref);
+  }
+  addSharedBlob(fixture, "package-lock.json", "changed installation", newRef);
+  addSharedBlob(fixture, "package.json", manifest("0.50.1"), newRef);
+  assert.equal(
+    await verifySource({ ...fixture, output: "shared-classification" }),
+    "IMPLEMENTATION_CHANGED"
+  );
+  assert.equal(await verifySource(fixture), "version-update:semver-patch");
+
+  for (const content of [
+    manifest("0.50.1", { workspaces: ["packages/*"] }),
+    manifest("file:./local-package"),
+    JSON.stringify({ devDependencies: { "another-package": "0.50.1" } }),
+  ]) {
+    const changed = { ...fixture, upstream: structuredClone(fixture.upstream) };
+    addSharedBlob(changed, "package.json", content, newRef);
+    assert.equal(
+      await verifySource({ ...changed, output: "shared-classification" }),
+      "AUTHORITY_CHANGED"
+    );
+    assert.equal(await verifySource({ ...changed, output: "verified" }), "false");
+  }
+
+  addSharedBlob(fixture, guard, "changed exception handling", newRef);
+  assert.equal(
+    await verifySource({ ...fixture, output: "shared-classification" }),
+    "AUTHORITY_CHANGED"
+  );
+  assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+});
+
+test("credentialed re-evaluation admits only a verified unchanged closure", async () => {
+  const workflow = ".github/workflows/reusable-vulnerability-reevaluation.yml";
+  const oldRef = "1".repeat(40),
+    newRef = "2".repeat(40);
+  const fixture = qualifiedSharedRelease(workflow, staleSharedMetadata);
+  const policy = "scripts/secpal-vulnerability-policy.py";
+  const requirements = "requirements/requirements.txt";
+  const envelopeSchema = "docs/schemas/secpal-vulnerability-reevaluation-v1.schema.json";
+  const vex = "reviewed-vex/example.json";
+  for (const ref of [oldRef, newRef]) {
+    for (const path of [
+      "scripts/secpal-vulnerability-reevaluation.py",
+      policy,
+      requirements,
+      "policies/vulnerability-triage-v1.json",
+      "docs/schemas/openvex-0.2.0.schema.json",
+      "docs/schemas/secpal-vulnerability-evaluation-v1.schema.json",
+      "docs/schemas/secpal-vulnerability-policy-v1.schema.json",
+      envelopeSchema,
+      "docs/schemas/secpal-vulnerability-result-v1.schema.json",
+      "docs/schemas/secpal-vulnerability-vex-sidecar-v1.schema.json",
+      vex,
+    ]) {
+      addSharedBlob(fixture, path, `reviewed ${path}`, ref);
+    }
+  }
+  assert.equal(
+    await verifySource({ ...fixture, output: "shared-classification" }),
+    "VERIFIED_NO_OP"
+  );
+  assert.equal(await verifySource(fixture), "version-update:semver-patch");
+
+  for (const path of [
+    workflow,
+    policy,
+    requirements,
+    envelopeSchema,
+    vex,
+    "reviewed-vex/new.json",
+    "reviewed-vex/.json",
+  ]) {
+    const changed = { ...fixture, upstream: structuredClone(fixture.upstream) };
+    addSharedBlob(changed, path, "changed authority closure", newRef);
+    assert.equal(
+      await verifySource({ ...changed, output: "shared-classification" }),
+      "AUTHORITY_CHANGED",
+      path
+    );
+    assert.equal(await verifySource({ ...changed, output: "verified" }), "false");
+  }
+
+  const executable = { ...fixture, upstream: structuredClone(fixture.upstream) };
+  for (const ref of [oldRef, newRef]) {
+    executable.upstream.trees[ref].tree.find((entry) => entry.path === vex).mode = "100755";
+  }
+  assert.equal(
+    await verifySource({ ...executable, output: "shared-classification" }),
+    "UNVERIFIABLE"
+  );
+
+  fixture.upstream.trees[newRef].tree = fixture.upstream.trees[newRef].tree.filter(
+    (entry) => entry.path !== requirements
+  );
+  assert.equal(await verifySource({ ...fixture, output: "shared-classification" }), "UNVERIFIABLE");
 });
 
 test("stale signed patch metadata cannot override the actual minor admission policy", async () => {
