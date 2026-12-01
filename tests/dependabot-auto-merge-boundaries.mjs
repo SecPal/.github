@@ -264,9 +264,10 @@ const admissionBlob = "f".repeat(40);
 
 function updateFixture(ecosystem, config, changes, dependencies, env, extra = {}) {
   const signed = dependencies.map(
-    ({ dependencyName, newVersion, updateType, dependencyGroup }) => ({
+    ({ dependencyName, newVersion, updateType, dependencyGroup, dependencyType }) => ({
       "dependency-name": dependencyName,
       "dependency-version": newVersion,
+      ...(dependencyType ? { "dependency-type": dependencyType } : {}),
       ...(updateType ? { "update-type": updateType } : {}),
       ...(dependencyGroup ? { "dependency-group": dependencyGroup } : {}),
     })
@@ -301,6 +302,123 @@ function updateFixture(ecosystem, config, changes, dependencies, env, extra = {}
     ...extra,
   };
 }
+
+test("website #497 derives a missing npm semver class from its signed lockfile-only proposal", async () => {
+  const name = "cross-spawn";
+  const group = "npm_and_yarn";
+  const ecosystem = "npm_and_yarn";
+  const minor = "version-update:semver-minor";
+  const lock = (version, integrity) => ({
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "secpal-test" },
+      "node_modules/cross-spawn": {
+        version,
+        resolved: `https://registry.npmjs.org/cross-spawn/-/cross-spawn-${version}.tgz`,
+        integrity,
+        dev: true,
+        dependencies: { "path-key": "^3.1.0" },
+      },
+    },
+  });
+  const before = lock(
+    "7.0.6",
+    "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="
+  );
+  const after = lock(
+    "7.1.2",
+    "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="
+  );
+  const serialize = (value) => JSON.stringify(value, null, 2) + "\n";
+  const scenario = ({ update = () => {}, newVersion = "7.1.2", direct = false } = {}) => {
+    const proposed = structuredClone(after);
+    update(proposed, proposed.packages[`node_modules/${name}`]);
+    const fixture = updateFixture(
+      ecosystem,
+      "- package-ecosystem: npm\n  directory: /\n",
+      [["package-lock.json", serialize(before), serialize(proposed)]],
+      [
+        {
+          dependencyName: name,
+          newVersion,
+          dependencyType: "indirect",
+          dependencyGroup: group,
+          packageEcosystem: ecosystem,
+        },
+      ]
+    );
+    const manifest = {
+      sha: admissionBlob,
+      content: Buffer.from(
+        JSON.stringify(direct ? { dependencies: { [name]: "^7.0.6" } } : {})
+      ).toString("base64"),
+    };
+    fixture.manifests["package.json"] = { [admissionBase]: manifest, [admissionHead]: manifest };
+    return fixture;
+  };
+  const positive = scenario();
+  // The aggregate class reported by fetch-metadata can come from the title.
+  const reported = JSON.parse(positive.env.VERIFIED_DEPENDENCIES);
+  reported[0].updateType = "version-update:semver-patch";
+  positive.env.VERIFIED_DEPENDENCIES = JSON.stringify(reported);
+  assert.equal(await verifySource(positive), minor);
+  const verifiedMembers = await verifySource({ ...positive, output: "updated-dependencies" });
+  const decisionEnv = {
+    DEPENDENCY_GROUP: group,
+    DEPENDENCY_NAMES: name,
+    UPDATE_TYPE_RAW: minor,
+    SOURCE_UPDATE_TYPE: minor,
+    UPDATED_DEPENDENCIES_JSON: verifiedMembers,
+  };
+  assert.equal(eligible(decisionEnv), "true");
+  assert.equal(eligible({ ...decisionEnv, PHASE: "1" }), "false");
+
+  const invalid = [
+    scenario({ newVersion: "7.1.1" }),
+    scenario({ direct: true }),
+    scenario({
+      update: (_, entry) => {
+        entry.resolved = entry.resolved.replace("registry.npmjs.org", "example.com");
+      },
+    }),
+    scenario({
+      update: (_, entry) => {
+        entry.integrity = "sha512-invalid";
+      },
+    }),
+    scenario({
+      update: (_, entry) => {
+        entry.dependencies["path-key"] = "^4.0.0";
+      },
+    }),
+    scenario({
+      update: (next) => {
+        next.packages["node_modules/extra"] = { version: "1.0.0" };
+      },
+    }),
+    scenario({
+      update: (_, entry) => {
+        entry.version = "8.0.0";
+        entry.resolved = entry.resolved.replace("7.1.2", "8.0.0");
+      },
+      newVersion: "8.0.0",
+    }),
+    { ...scenario(), protectedHead: "c".repeat(40) },
+  ];
+  const unsigned = scenario();
+  unsigned.commits[0].commit.verification.verified = false;
+  const groupMismatch = scenario();
+  groupMismatch.commits[0].commit.message = groupMismatch.commits[0].commit.message.replace(
+    group,
+    "other"
+  );
+  const additionalFile = scenario();
+  additionalFile.files.push({ filename: "package.json", status: "modified", sha: admissionBlob });
+  additionalFile.pr.changed_files++;
+  for (const fixture of [...invalid, unsigned, groupMismatch, additionalFile]) {
+    assert.equal(await verifySource({ ...fixture, classification: false }), "false");
+  }
+});
 
 function preCommitFixture(repo, before, after, oldTag, newTag, extraEdit = "") {
   const name = `https://github.com/${repo}`;
