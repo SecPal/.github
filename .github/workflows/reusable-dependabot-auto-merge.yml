@@ -428,6 +428,7 @@ jobs:
                   'docs/schemas/openvex-0.2.0.schema.json',
                   'docs/schemas/secpal-vulnerability-evaluation-v1.schema.json',
                   'docs/schemas/secpal-vulnerability-policy-v1.schema.json',
+                  'docs/schemas/secpal-vulnerability-reevaluation-v1.schema.json',
                   'docs/schemas/secpal-vulnerability-result-v1.schema.json',
                   'docs/schemas/secpal-vulnerability-vex-sidecar-v1.schema.json']],
               ]);
@@ -564,8 +565,12 @@ jobs:
                 if (path === reevaluation) {
                   for (const tree of [reviewed, ...revisions]) {
                     if (tree.has(reviewedVex) && tree.get(reviewedVex).mode !== '040000') return 'UNVERIFIABLE';
-                    for (const name of tree.keys()) {
-                      if (/^reviewed-vex\/[^/]*\.json$/.test(name)) all.add(name);
+                    for (const [name, entry] of tree) {
+                      if (name.startsWith(reviewedVex + '/') && name.endsWith('.json') &&
+                          !name.slice(reviewedVex.length + 1).includes('/')) {
+                        if (entry.mode !== '100644') return 'UNVERIFIABLE';
+                        all.add(name);
+                      }
                     }
                   }
                 }

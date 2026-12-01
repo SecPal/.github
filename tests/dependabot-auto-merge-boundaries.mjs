@@ -1567,6 +1567,7 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
   const fixture = qualifiedSharedRelease(workflow, staleSharedMetadata);
   const policy = "scripts/secpal-vulnerability-policy.py";
   const requirements = "requirements/requirements.txt";
+  const envelopeSchema = "docs/schemas/secpal-vulnerability-reevaluation-v1.schema.json";
   const vex = "reviewed-vex/example.json";
   for (const ref of [oldRef, newRef]) {
     for (const path of [
@@ -1577,6 +1578,7 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
       "docs/schemas/openvex-0.2.0.schema.json",
       "docs/schemas/secpal-vulnerability-evaluation-v1.schema.json",
       "docs/schemas/secpal-vulnerability-policy-v1.schema.json",
+      envelopeSchema,
       "docs/schemas/secpal-vulnerability-result-v1.schema.json",
       "docs/schemas/secpal-vulnerability-vex-sidecar-v1.schema.json",
       vex,
@@ -1594,6 +1596,7 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
     workflow,
     policy,
     requirements,
+    envelopeSchema,
     vex,
     "reviewed-vex/new.json",
     "reviewed-vex/.json",
@@ -1607,6 +1610,15 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
     );
     assert.equal(await verifySource({ ...changed, output: "verified" }), "false");
   }
+
+  const executable = { ...fixture, upstream: structuredClone(fixture.upstream) };
+  for (const ref of [oldRef, newRef]) {
+    executable.upstream.trees[ref].tree.find((entry) => entry.path === vex).mode = "100755";
+  }
+  assert.equal(
+    await verifySource({ ...executable, output: "shared-classification" }),
+    "UNVERIFIABLE"
+  );
 
   fixture.upstream.trees[newRef].tree = fixture.upstream.trees[newRef].tree.filter(
     (entry) => entry.path !== requirements
