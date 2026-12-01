@@ -52,7 +52,7 @@ test("policy tooling has one scanner-recognized requirements manifest", () => {
   );
   const scanSteps = reevaluation.jobs.scan.steps;
   const checkout = scanSteps.findIndex((step) => step.with?.path === ".secpal-governance");
-  const install = scanSteps.findIndex((step) => step.run?.includes("python3 -m pip install"));
+  const install = scanSteps.findIndex((step) => step.run?.includes("python3 -I -m pip install"));
   assert.ok(checkout >= 0 && checkout < install);
   assert.equal(
     scanSteps[checkout].with.repository,
@@ -61,9 +61,9 @@ test("policy tooling has one scanner-recognized requirements manifest", () => {
   assert.equal(scanSteps[checkout].with.ref, "${{ fromJSON(toJSON(job)).workflow_sha }}");
   const installs = scanSteps[install].run
     .split("\n")
-    .filter((line) => line.includes("python3 -m pip install"));
+    .filter((line) => line.includes("python3 -I -m pip install"));
   assert.deepEqual(installs, [
-    "python3 -m pip install --requirement .secpal-governance/" + manifest,
+    "python3 -I -m pip install --requirement .secpal-governance/" + manifest,
   ]);
 });
 

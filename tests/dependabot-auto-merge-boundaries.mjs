@@ -1609,6 +1609,22 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
   );
   assert.equal(await verifySource(fixture), "version-update:semver-patch");
 
+  const legacy = {
+    ...fixture,
+    env: { ...fixture.env },
+    upstream: structuredClone(fixture.upstream),
+  };
+  const reviewedRef = "3".repeat(40);
+  legacy.env.VERIFIER_REVISION = reviewedRef;
+  legacy.upstream.branch.commit.sha = reviewedRef;
+  legacy.upstream.trees[reviewedRef] = structuredClone(legacy.upstream.trees[newRef]);
+  legacy.upstream.comparisons[`${newRef}...${reviewedRef}`] = {
+    status: "ahead",
+    merge_base_commit: { sha: newRef },
+  };
+  addSharedBlob(legacy, workflow, "name: Isolated reviewed workflow\njobs: {}\n", reviewedRef);
+  assert.equal(await verifySource({ ...legacy, output: "shared-classification" }), "UNVERIFIABLE");
+
   for (const path of [
     workflow,
     policy,
