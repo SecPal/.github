@@ -36,7 +36,7 @@
     "katex": "0.18.2",
     "smol-toml": "$smol-toml",
     "markdownlint-cli": {
-      "minimatch": "11.0.3"
+      "minimatch": "11.0.10"
     }
   }
 }

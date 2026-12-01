@@ -407,6 +407,11 @@ jobs:
               const manifestCoverage = workflows + 'dependabot-manifest-coverage.yml';
               const reevaluation = workflows + 'vulnerability-reevaluation.yml';
               const reviewedVex = 'reviewed-vex';
+              const reevaluationRuntime = [
+                'scripts/secpal-vulnerability-reevaluation.py',
+                'scripts/secpal-vulnerability-policy.py',
+                'requirements/requirements.txt',
+              ];
               const npmFiles = ['package.json', 'package-lock.json'];
               // Compare the reviewed execution roots directly. The immutable
               // verifier tree binds each root to the reviewed implementation.
@@ -420,10 +425,7 @@ jobs:
                 [manifestCoverage, [...npmFiles,
                   'scripts/secpal-dependabot-manifest-coverage.mjs',
                   'policies/dependabot-manifest-catalog-v1.json']],
-                [reevaluation, [
-                  'scripts/secpal-vulnerability-reevaluation.py',
-                  'scripts/secpal-vulnerability-policy.py',
-                  'requirements/requirements.txt',
+                [reevaluation, [...reevaluationRuntime,
                   'policies/vulnerability-triage-v1.json',
                   'docs/schemas/openvex-0.2.0.schema.json',
                   'docs/schemas/secpal-vulnerability-evaluation-v1.schema.json',
@@ -609,8 +611,13 @@ jobs:
                   const settings = await Promise.all(revisions.map(tree => npmInstallSettings(tree.get('package.json').sha)));
                   if (!settings[0] || settings.some(state => !isDeepStrictEqual(settings[0], state))) return 'AUTHORITY_CHANGED';
                 }
-                if (!changed.length && !qualified && [...all].some(name => !same(reviewed.get(name), revisions[0].get(name)))) {
-                  return 'UNVERIFIABLE';
+                if (!changed.length) {
+                  // Only the reviewed credentialed runtime is known to isolate its imports.
+                  const reviewedInputs = !qualified ? [...all]
+                    : path === reevaluation ? [implementation, ...reevaluationRuntime] : [];
+                  if (reviewedInputs.some(name => !same(reviewed.get(name), revisions[0].get(name)))) {
+                    return 'UNVERIFIABLE';
+                  }
                 }
                 const components = await Promise.all([...new Set(revisions.map(tree => tree.get(implementation).sha))].map(inspect));
                 if (components.some(component => !component)) return 'UNVERIFIABLE';
