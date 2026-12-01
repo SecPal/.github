@@ -1535,22 +1535,39 @@ test("Manifest Coverage separates the npm installation from exception authority"
   const guard = "scripts/secpal-dependabot-manifest-coverage.mjs";
   const fixture = qualifiedSharedRelease(workflow, staleSharedMetadata);
   const newRef = "2".repeat(40);
+  const manifest = (version, extra = {}) =>
+    JSON.stringify({ devDependencies: { "markdownlint-cli": version }, ...extra });
   for (const ref of ["1".repeat(40), newRef]) {
     for (const path of [
-      "package.json",
       "package-lock.json",
       guard,
       "policies/dependabot-manifest-catalog-v1.json",
     ]) {
       addSharedBlob(fixture, path, `reviewed ${path}`, ref);
     }
+    addSharedBlob(fixture, "package.json", manifest("0.50.0"), ref);
   }
   addSharedBlob(fixture, "package-lock.json", "changed installation", newRef);
+  addSharedBlob(fixture, "package.json", manifest("0.50.1"), newRef);
   assert.equal(
     await verifySource({ ...fixture, output: "shared-classification" }),
     "IMPLEMENTATION_CHANGED"
   );
   assert.equal(await verifySource(fixture), "version-update:semver-patch");
+
+  for (const content of [
+    manifest("0.50.1", { workspaces: ["packages/*"] }),
+    manifest("file:./local-package"),
+    JSON.stringify({ devDependencies: { "another-package": "0.50.1" } }),
+  ]) {
+    const changed = { ...fixture, upstream: structuredClone(fixture.upstream) };
+    addSharedBlob(changed, "package.json", content, newRef);
+    assert.equal(
+      await verifySource({ ...changed, output: "shared-classification" }),
+      "AUTHORITY_CHANGED"
+    );
+    assert.equal(await verifySource({ ...changed, output: "verified" }), "false");
+  }
 
   addSharedBlob(fixture, guard, "changed exception handling", newRef);
   assert.equal(
