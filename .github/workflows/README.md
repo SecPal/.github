@@ -49,6 +49,13 @@ authority. The repository scanner stays in the security-sensitive review scope.
 A qualified release with an unchanged closure uses the same patch or minor
 admission policy. Unannotated pins retain the legacy verified no-op path.
 
+For released-artifact vulnerability re-evaluation, compare the workflow, both
+Python entry points, requirements, validation schemas, triage policy and reviewed
+VEX manifests. A change to this credentialed closure requires independent
+review. For Manifest Coverage, changes to the shared npm installation are
+implementation changes. Changes to the workflow, guard, catalog or npm
+configuration that binds the execution environment require independent review.
+
 Keep the merge workflow, its caller, and security-sensitive authority changes
 on the independently reviewed path. The already trusted verifier never admits
 an `AUTHORITY_CHANGED` proposal for automatic enrollment. Record the exact

@@ -404,6 +404,9 @@ jobs:
               const callerAuthority = '.github/workflows/dependabot-auto-merge.yml';
               const scanner = '.github/actions/trivy-repository-scan';
               const workflows = '.github/workflows/reusable-';
+              const manifestCoverage = workflows + 'dependabot-manifest-coverage.yml';
+              const reevaluation = workflows + 'vulnerability-reevaluation.yml';
+              const reviewedVex = 'reviewed-vex';
               const npmFiles = ['package.json', 'package-lock.json'];
               // Compare the reviewed execution roots directly. The immutable
               // verifier tree binds each root to the reviewed implementation.
@@ -414,9 +417,19 @@ jobs:
                   'policies/trivy-repository-secret-v1.yaml']],
                 [workflows + 'markdown-lint.yml', npmFiles],
                 [workflows + 'ai-instructions.yml', [...npmFiles, 'scripts/validate-ai-instructions.sh']],
-                [workflows + 'dependabot-manifest-coverage.yml', [...npmFiles,
+                [manifestCoverage, [...npmFiles,
                   'scripts/secpal-dependabot-manifest-coverage.mjs',
                   'policies/dependabot-manifest-catalog-v1.json']],
+                [reevaluation, [
+                  'scripts/secpal-vulnerability-reevaluation.py',
+                  'scripts/secpal-vulnerability-policy.py',
+                  'requirements/requirements.txt',
+                  'policies/vulnerability-triage-v1.json',
+                  'docs/schemas/openvex-0.2.0.schema.json',
+                  'docs/schemas/secpal-vulnerability-evaluation-v1.schema.json',
+                  'docs/schemas/secpal-vulnerability-policy-v1.schema.json',
+                  'docs/schemas/secpal-vulnerability-result-v1.schema.json',
+                  'docs/schemas/secpal-vulnerability-vex-sidecar-v1.schema.json']],
               ]);
               const callerOnly = new Set([
                 'actionlint', 'check-conflict-markers', 'license-compatibility', 'node-build',
@@ -528,9 +541,7 @@ jobs:
                 };
               };
               const compareClosure = async (path, revisions, qualified, parents = new Set()) => {
-                if (path === authorityWorkflow || path === workflows + 'vulnerability-reevaluation.yml') {
-                  return 'AUTHORITY_CHANGED';
-                }
+                if (path === authorityWorkflow) return 'AUTHORITY_CHANGED';
                 if (parents.has(path)) return 'UNVERIFIABLE';
                 const inputPaths = bound.get(path);
                 if (!inputPaths && !callerOnly.has(path)) return 'UNVERIFIABLE';
@@ -550,14 +561,26 @@ jobs:
                   }
                   if (all.has(path + '/action.yaml')) return 'UNVERIFIABLE';
                 }
+                if (path === reevaluation) {
+                  for (const tree of [reviewed, ...revisions]) {
+                    if (tree.has(reviewedVex) && tree.get(reviewedVex).mode !== '040000') return 'UNVERIFIABLE';
+                    for (const name of tree.keys()) {
+                      if (/^reviewed-vex\/[^/]+\.json$/.test(name)) all.add(name);
+                    }
+                  }
+                }
                 for (const tree of revisions) {
                   if (!required.every(name => regular(tree.get(name))) ||
                       [...all].some(name => tree.has(name) && !regular(tree.get(name)))) return 'UNVERIFIABLE';
                 }
                 const changed = [...all].filter(name =>
                   revisions.some(tree => !same(revisions[0].get(name), tree.get(name))));
+                // Registry credentials and verdict logic require review when re-evaluation changes.
+                // Manifest Coverage installs npm dependencies with lifecycle scripts disabled.
+                // Its workflow, guard and configuration bind the protected exception source.
                 if (changed.some(name => name.startsWith('policies/')) ||
-                    (changed.length && (path === scanner || path === workflows + 'dependabot-manifest-coverage.yml'))) {
+                    (changed.length && (path === scanner || path === reevaluation)) ||
+                    (path === manifestCoverage && changed.some(name => !npmFiles.includes(name)))) {
                   return 'AUTHORITY_CHANGED';
                 }
                 if (!changed.length && !qualified && [...all].some(name => !same(reviewed.get(name), revisions[0].get(name)))) {

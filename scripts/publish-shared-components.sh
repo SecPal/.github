@@ -49,7 +49,8 @@ changes=$(git diff --name-only "$base" "$sha" -- \
   scripts/secpal-vulnerability-reevaluation.py \
   policies/dependabot-manifest-catalog-v1.json policies/vulnerability-triage-v1.json \
   ':(glob)policies/trivy-repository-*.yaml' policies/trivy-repository-scan-v1.json \
-  docs/schemas/openvex-0.2.0.schema.json ':(glob)docs/schemas/secpal-vulnerability-*.schema.json')
+  docs/schemas/openvex-0.2.0.schema.json ':(glob)docs/schemas/secpal-vulnerability-*.schema.json' \
+  ':(glob)reviewed-vex/*.json')
 if [[ -z "$changes" ]]; then
   echo "No shared component closure changed since $previous." >&2
   exit 1
