@@ -75,8 +75,11 @@ operation so there is no pre-existing unpublished version tag.
 Review the consumer-visible closure delta from the preceding verified release
 first. Check the exported workflow or action, the exact nested calls, scripts,
 runtime manifests, schemas and policies it loads, and the scope of any
-authority changes. Release only when this review identifies an actual
-consumer-visible change. Pin refreshes in the repository's local callers and
+authority changes. If an independent security review has been requested for an
+authority-changing producer PR, wait for that review of the exact PR head and
+resolve its findings before publishing, even if GitHub allows the merge.
+Release only when the closure review identifies an actual consumer-visible
+change. Pin refreshes in the repository's local callers and
 unrelated documentation do not qualify. Keep the authority caller pinned to
 the separately accepted revision.
 
