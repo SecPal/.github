@@ -1064,13 +1064,14 @@ function sharedPin({
   dependency = scannerAction,
   alter = (data) => data,
   duplicateRef,
-  release = false,
+  releaseTag,
+  metadataVersion = releaseTag?.slice(1),
 } = {}) {
   const full = `SecPal/.github/${dependency}`;
   const oldRef = "1".repeat(40),
     nextRef = "2".repeat(40);
   const isReusableWorkflow = dependency.startsWith(".github/workflows/");
-  const annotation = (ref) => (release ? (ref === oldRef ? "v1.1.0" : "v1.1.1") : "main");
+  const annotation = (ref) => (releaseTag ? (ref === oldRef ? "v1.1.0" : releaseTag) : "main");
   const content = (ref) =>
     `jobs:\n  quality:\n${isReusableWorkflow ? "    uses:" : "    steps:\n      - uses:"} ${full}@${ref} # ${annotation(ref)}\n`;
   const oldTree = {
@@ -1103,8 +1104,9 @@ function sharedPin({
     [
       {
         dependencyName: full,
-        newVersion: release ? "1.1.1" : nextRef,
-        prevVersion: release ? "1.1.0" : oldRef,
+        newVersion: releaseTag ? metadataVersion : nextRef,
+        prevVersion: releaseTag ? "1.1.0" : oldRef,
+        ...(releaseTag ? { updateType: "version-update:semver-patch" } : {}),
         packageEcosystem: "github_actions",
         dependencyGroup: "",
       },
@@ -1375,16 +1377,38 @@ test("shared SHA classification distinguishes changed inputs, authority and inco
   }
 });
 
-function qualifiedSharedRelease(dependency = ".github/workflows/reusable-markdown-lint.yml") {
-  const fixture = sharedPin({ dependency, release: true });
+function qualifiedSharedRelease(
+  dependency = ".github/workflows/reusable-markdown-lint.yml",
+  { releaseTag = "v1.1.1", metadataTag = releaseTag, alter } = {}
+) {
+  const fixture = sharedPin({
+    dependency,
+    releaseTag,
+    metadataVersion: metadataTag.slice(1),
+    alter,
+  });
   const oldRef = "1".repeat(40),
-    nextRef = "2".repeat(40);
+    nextRef = "2".repeat(40),
+    intermediateRef = "6".repeat(40);
+  const releaseRefs = { "v1.1.0": oldRef, [releaseTag]: nextRef };
+  if (metadataTag !== releaseTag && metadataTag !== "v1.1.0") {
+    releaseRefs[metadataTag] = intermediateRef;
+    for (const [ancestor, descendant] of [
+      [oldRef, intermediateRef],
+      [intermediateRef, nextRef],
+    ]) {
+      fixture.upstream.comparisons[`${ancestor}...${descendant}`] = {
+        status: "ahead",
+        merge_base_commit: { sha: ancestor },
+      };
+    }
+  }
   fixture.releases = Object.fromEntries(
-    [oldRef, nextRef].map((ref, index) => [
-      `v1.1.${index}`,
+    Object.entries(releaseRefs).map(([tag, ref], index) => [
+      tag,
       {
         id: index + 20,
-        tag_name: `v1.1.${index}`,
+        tag_name: tag,
         immutable: true,
         draft: false,
         prerelease: false,
@@ -1461,6 +1485,115 @@ test("an attested release with numeric metadata admits an unchanged closure", as
     }),
     "true"
   );
+});
+
+const staleSharedMetadata = { releaseTag: "v1.1.3", metadataTag: "v1.1.2" };
+
+test("a signed rebased proposal admits no-op and compatible patch closures with stale release metadata", async () => {
+  const reuse = qualifiedSharedRelease(".github/workflows/reusable-reuse.yml", staleSharedMetadata);
+  const markdown = qualifiedSharedRelease(undefined, staleSharedMetadata);
+  addSharedBlob(markdown, "package-lock.json", "accepted dependency update", "2".repeat(40));
+  for (const [fixture, classification] of [
+    [reuse, "VERIFIED_NO_OP"],
+    [markdown, "IMPLEMENTATION_CHANGED"],
+  ]) {
+    assert.equal(
+      await verifySource({ ...fixture, output: "shared-classification" }),
+      classification
+    );
+    assert.equal(await verifySource({ ...fixture, output: "verified" }), "true");
+    assert.equal(await verifySource(fixture), "version-update:semver-patch");
+  }
+});
+
+test("stale signed metadata leaves changed shared authority ineligible", async () => {
+  const fixture = qualifiedSharedRelease(
+    ".github/workflows/reusable-dependabot-manifest-coverage.yml",
+    staleSharedMetadata
+  );
+  const policy = "policies/dependabot-manifest-catalog-v1.json";
+  for (const ref of ["1".repeat(40), "2".repeat(40)]) {
+    addSharedBlob(fixture, "package.json", "reviewed package manifest", ref);
+    addSharedBlob(fixture, "package-lock.json", "reviewed dependency lock", ref);
+    addSharedBlob(
+      fixture,
+      "scripts/secpal-dependabot-manifest-coverage.mjs",
+      "reviewed script",
+      ref
+    );
+    addSharedBlob(fixture, policy, ref, ref);
+  }
+  assert.equal(
+    await verifySource({ ...fixture, output: "shared-classification" }),
+    "AUTHORITY_CHANGED"
+  );
+  assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+});
+
+test("stale signed patch metadata cannot override the actual minor admission policy", async () => {
+  const fixture = qualifiedSharedRelease(undefined, {
+    ...staleSharedMetadata,
+    releaseTag: "v1.2.0",
+  });
+  const updateType = await verifySource(fixture);
+  assert.equal(updateType, "version-update:semver-minor");
+  assert.equal(
+    eligible({
+      PHASE: "1",
+      PACKAGE_ECOSYSTEM: "github_actions",
+      SOURCE_UPDATE_TYPE: updateType,
+      UPDATE_TYPE_RAW: updateType,
+    }),
+    "false"
+  );
+});
+
+test("stale release metadata fails closed without exact identities, ancestry and caller scope", async () => {
+  const oldRef = "1".repeat(40),
+    nextRef = "2".repeat(40),
+    intermediateRef = "6".repeat(40);
+  for (const mutate of [
+    (fixture) => {
+      fixture.commits[0].commit.verification.verified = false;
+    },
+    (fixture) => {
+      fixture.releases["v1.1.2"].tag_name = "v1.1.1";
+    },
+    (fixture) => {
+      fixture.releases["v1.1.2"].target_commitish = "7".repeat(40);
+    },
+    (fixture) => {
+      fixture.refs["SecPal/.github/tags/v1.1.3"].sha = "7".repeat(40);
+    },
+    (fixture) => {
+      fixture.releases["v1.1.2"].immutable = false;
+    },
+    (fixture) => {
+      const attest = fixture.releaseAttestation;
+      fixture.releaseAttestation = (binary, args) =>
+        args[2] === "v1.1.2" ? "{}" : attest(binary, args);
+    },
+    (fixture) => {
+      delete fixture.upstream.comparisons[`${oldRef}...${intermediateRef}`];
+    },
+    (fixture) => {
+      delete fixture.upstream.comparisons[`${intermediateRef}...${nextRef}`];
+    },
+  ]) {
+    const fixture = qualifiedSharedRelease(undefined, staleSharedMetadata);
+    mutate(fixture);
+    assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+  }
+  for (const options of [
+    { ...staleSharedMetadata, alter: (content) => content + "# Extra caller edit\n" },
+    { ...staleSharedMetadata, metadataTag: "v1.1.4" },
+    { ...staleSharedMetadata, metadataTag: "v1.1.0" },
+    { ...staleSharedMetadata, releaseTag: "v1.0.9" },
+    { ...staleSharedMetadata, releaseTag: "v2.0.0" },
+  ]) {
+    const fixture = qualifiedSharedRelease(undefined, options);
+    assert.equal(await verifySource({ ...fixture, output: "verified" }), "false");
+  }
 });
 
 test("an immutable release cannot confer merge authority", async () => {
