@@ -8,6 +8,56 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SYNC_SCRIPT="$REPO_ROOT/scripts/sync-required-checks.sh"
 CODECOV_SCRIPT="$REPO_ROOT/scripts/configure-codecov-optional.sh"
+EXPECTED_APP_BINDINGS_JSON='{
+  ".github": {
+    "Validate Signed PR Commits": 15368,
+    "Evidence Architecture PR Gate": 15368,
+    "Verify Workflow Pin Provenance": 15368,
+    "Work-Graph Resolver": 15368,
+    "Vulnerability Policy": 15368,
+    "Dependabot Manifest Guard Contract": 15368,
+    "auto-merge / Dependabot Source Safety": 15368
+  },
+  "deployment": {
+    "Repository Contract": 15368,
+    "REUSE Compliance / Check REUSE Compliance": 15368,
+    "Markdown and Shell": 15368,
+    "Quadlet Contract (amd64)": 15368,
+    "Quadlet Contract (arm64)": 15368,
+    "Repository Security": 15368,
+    "OpenSSH Account Contract": 15368,
+    "DNF4 Exact NEVRA Contract": 15368,
+    "Architecture Gate (Python 3.12.13)": 15368,
+    "Architecture Gate (Python 3.13.14)": 15368
+  },
+  "android": {
+    "Android Lint": 15368,
+    "Android JVM Unit Tests": 15368,
+    "Android Release Network Security": 15368,
+    "Dependency Audit": 15368,
+    "Repository Security / Scan repository": 15368
+  },
+  "api": {
+    "Repository Security / Accept API Repository Security": 15368,
+    "Pre-commit Hook Smoke Test (ubuntu-latest)": 15368,
+    "Pre-commit Hook Smoke Test (macos-latest)": 15368
+  },
+  "contracts": {
+    "Dependabot Manifest Guard / Manifest Coverage": 15368,
+    "Dependabot Manifest Guard / Cadence Policy": 15368,
+    "auto-merge / Dependabot Source Safety": 15368
+  },
+  "frontend": {
+    "Repository Security / Repository Security": 15368,
+    "Dependabot Manifest Guard / Manifest Coverage": 15368,
+    "Dependabot Manifest Guard / Cadence Policy": 15368,
+    "Performance Audit": 15368,
+    "auto-merge / Dependabot Source Safety": 15368
+  },
+  "secpal.app": {
+    "auto-merge / Dependabot Source Safety": 15368
+  }
+}'
 SHELL_BIN="${BASH:-$(command -v bash)}"
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -28,7 +78,7 @@ assert_payload_has_context() {
   local payload="$1"
   local expected="$2"
 
-  if ! jq -e --arg expected "$expected" '.strict == false and (.checks | any(.context == $expected))' >/dev/null <<<"$payload"; then
+  if ! jq -e --arg expected "$expected" '(.checks | any(.context == $expected))' >/dev/null <<<"$payload"; then
     echo "Expected payload to require '$expected'" >&2
     echo "$payload" >&2
     exit 1
@@ -38,14 +88,18 @@ assert_payload_has_context() {
 assert_payload_contexts_equal() {
   local payload="$1"
   local expected="$2"
+  local expected_strict="$3"
+  local expected_repo="${4:-}"
 
-  if ! jq -e --argjson expected "$expected" '
-    .strict == false and
+  if ! jq -e --argjson expected "$expected" --argjson expected_strict "$expected_strict" --arg repo "$expected_repo" --argjson apps "$EXPECTED_APP_BINDINGS_JSON" '
+    .strict == $expected_strict and
     (.checks | length) == ($expected | length) and
     ([.checks[].context] | length) == ([.checks[].context] | unique | length) and
     ($expected | length) == ($expected | unique | length) and
     ([.checks[].context] | sort) == ($expected | sort) and
-    all(.checks[]; .app_id == -1)
+    all(.checks[];
+      .app_id == ($apps[$repo][.context] // -1)
+    )
   ' >/dev/null <<<"$payload"; then
     echo "Payload did not contain exactly the expected required checks" >&2
     echo "$payload" >&2
@@ -71,13 +125,19 @@ duplicate_payload='{
   ]
 }'
 duplicate_contexts='["duplicate", "duplicate"]'
-if (assert_payload_contexts_equal "$duplicate_payload" "$duplicate_contexts") >/dev/null 2>&1; then
+if (assert_payload_contexts_equal "$duplicate_payload" "$duplicate_contexts" false) >/dev/null 2>&1; then
   echo "Exact payload assertion must reject duplicate payload and expected contexts" >&2
   exit 1
 fi
 
 if [[ ! -x "$SYNC_SCRIPT" ]]; then
   echo "Expected executable sync script at $SYNC_SCRIPT" >&2
+  exit 1
+fi
+
+pending="$(bash "$SYNC_SCRIPT" --repo .github --print-pending-checks)"
+if ! jq -e '. == []' <<<"$pending" >/dev/null; then
+  echo "Promoted Evidence Architecture identity must no longer be pending" >&2
   exit 1
 fi
 
@@ -102,31 +162,13 @@ EXPECTED_CONTEXTS_JSON='{
     "conflict-markers / Detect Git Conflict Markers",
     "Lint GitHub Actions Workflows",
     "CodeQL",
-    "Validate PR Evidence",
-    "Validate PR Title And Body Language",
     "Validate Signed PR Commits",
-    "Work-Graph PR Advisory",
-    "Work-Graph PR Gate"
-  ],
-  "GuardGuide": [
-    "check-conflicts / Detect Git Conflict Markers",
-    "Check PR Size / Check PR Size",
-    "Detect repository manifests",
-    "AI Instructions / Validate AI Instructions",
-    "Check REUSE Compliance / Check REUSE Compliance",
-    "Detect JavaScript manifest",
-    "Detect PHP manifest",
-    "Check License Compatibility / Check License Compatibility",
-    "Formatting Check / Check Code Formatting",
-    "Markdown Lint / Lint Markdown Files",
-    "ESLint / Run Linter",
-    "TypeScript Check / Build Project",
-    "Vitest Tests / Build Project",
-    "Laravel Pint / Check Code Style",
-    "PHPStan / Static Analysis",
-    "Pest Tests (PostgreSQL)",
-    "Pest Tests (MariaDB)",
-    "Analyze with CodeQL (javascript-typescript)"
+    "Evidence Architecture PR Gate",
+    "Verify Workflow Pin Provenance",
+    "Work-Graph Resolver",
+    "Vulnerability Policy",
+    "Dependabot Manifest Guard Contract",
+    "auto-merge / Dependabot Source Safety"
   ],
   "android": [
     "Check REUSE Compliance / Check REUSE Compliance",
@@ -138,13 +180,17 @@ EXPECTED_CONTEXTS_JSON='{
     "Vitest Tests",
     "Analyze with CodeQL (javascript-typescript)",
     "Check PR Size / Check PR Size",
-    "AI Instructions / Validate AI Instructions",
     "Markdown Lint / Lint Markdown Files",
-    "Certificate transparency"
+    "AI Instructions / Validate AI Instructions",
+    "Certificate transparency",
+    "Android Lint",
+    "Android JVM Unit Tests",
+    "Android Release Network Security",
+    "Dependency Audit",
+    "Repository Security / Scan repository"
   ],
   "api": [
     "Check REUSE Compliance / Check REUSE Compliance",
-    "Check License Compatibility",
     "Laravel Pint / Check Code Style",
     "PHPStan / Static Analysis",
     "Formatting Check / Check Code Formatting",
@@ -152,21 +198,11 @@ EXPECTED_CONTEXTS_JSON='{
     "Check PR Size / Check PR Size",
     "PEST Tests",
     "check-conflicts / Detect Git Conflict Markers",
-    "AI Instructions / Validate AI Instructions"
-  ],
-  "guardguide.de": [
-    "Check REUSE Compliance / Check REUSE Compliance",
-    "Check License Compatibility / Check License Compatibility",
-    "Formatting Check / Check Code Formatting",
-    "Markdown Lint / Lint Markdown Files",
-    "ESLint / Run Linter",
-    "Astro TypeScript Check / Build Project",
-    "Astro Build / Build Project",
-    "Check PR Size / Check PR Size",
-    "check-conflicts / Detect Git Conflict Markers",
-    "Analyze Code (javascript-typescript)",
     "AI Instructions / Validate AI Instructions",
-    "Node Tests / Run Tests"
+    "Check License Compatibility",
+    "Repository Security / Accept API Repository Security",
+    "Pre-commit Hook Smoke Test (ubuntu-latest)",
+    "Pre-commit Hook Smoke Test (macos-latest)"
   ],
   "contracts": [
     "REUSE Compliance / Check REUSE Compliance",
@@ -177,22 +213,42 @@ EXPECTED_CONTEXTS_JSON='{
     "License Compatibility / Check License Compatibility",
     "Markdown Lint / Lint Markdown Files",
     "check-conflicts / Detect Git Conflict Markers",
-    "AI Instructions / Validate AI Instructions"
+    "AI Instructions / Validate AI Instructions",
+    "Dependabot Manifest Guard / Manifest Coverage",
+    "Dependabot Manifest Guard / Cadence Policy",
+    "auto-merge / Dependabot Source Safety"
+  ],
+  "deployment": [
+    "Repository Contract",
+    "REUSE Compliance / Check REUSE Compliance",
+    "Markdown and Shell",
+    "Quadlet Contract (amd64)",
+    "Quadlet Contract (arm64)",
+    "Repository Security",
+    "OpenSSH Account Contract",
+    "DNF4 Exact NEVRA Contract",
+    "Architecture Gate (Python 3.12.13)",
+    "Architecture Gate (Python 3.13.14)"
   ],
   "frontend": [
     "Check REUSE Compliance / Check REUSE Compliance",
-    "Check License Compatibility",
     "Formatting Check / Check Code Formatting",
     "ESLint / Run Linter",
     "TypeScript Check / Build Project",
-    "Analyze with CodeQL (javascript-typescript)",
     "Markdown Lint / Lint Markdown Files",
     "Check PR Size / Check PR Size",
     "Vitest Tests",
     "check-conflicts / Detect Git Conflict Markers",
+    "Analyze with CodeQL (javascript-typescript)",
     "AI Instructions / Validate AI Instructions",
+    "Check License Compatibility",
     "Strict CSP",
-    "Container Contract"
+    "Container Contract",
+    "Repository Security / Repository Security",
+    "Dependabot Manifest Guard / Manifest Coverage",
+    "Dependabot Manifest Guard / Cadence Policy",
+    "Performance Audit",
+    "auto-merge / Dependabot Source Safety"
   ],
   "secpal.app": [
     "Check REUSE Compliance / Check REUSE Compliance",
@@ -204,14 +260,15 @@ EXPECTED_CONTEXTS_JSON='{
     "Astro Build / Build Project",
     "Check PR Size / Check PR Size",
     "check-conflicts / Detect Git Conflict Markers",
+    "Node Tests / Run Tests",
     "Analyze Code (javascript-typescript)",
     "AI Instructions / Validate AI Instructions",
-    "Node Tests / Run Tests"
+    "auto-merge / Dependabot Source Safety"
   ]
 }'
 
 mapfile -t expected_repositories < <(jq -r 'keys[]' <<<"$EXPECTED_CONTEXTS_JSON")
-if [[ "${expected_repositories[*]}" != ".github GuardGuide android api contracts frontend guardguide.de secpal.app" ]]; then
+if [[ "${expected_repositories[*]}" != ".github android api contracts deployment frontend secpal.app" ]]; then
   echo "Expected exact canonical required-check repository inventory" >&2
   exit 1
 fi
@@ -220,14 +277,15 @@ declare -A payloads
 for expected_repo in "${expected_repositories[@]}"; do
   payloads["$expected_repo"]="$(bash "$SYNC_SCRIPT" --repo "$expected_repo" --print-payload)"
   expected_contexts="$(jq -c --arg repo "$expected_repo" '.[$repo]' <<<"$EXPECTED_CONTEXTS_JSON")"
-  assert_payload_contexts_equal "${payloads[$expected_repo]}" "$expected_contexts"
+  expected_strict=true
+  assert_payload_contexts_equal "${payloads[$expected_repo]}" "$expected_contexts" "$expected_strict" "$expected_repo"
 done
 
 # The bare 'CodeQL' context is only emitted by .github (its CodeQL Applicability
 # Guardrail workflow names its job exactly 'CodeQL'). For every other repo the
 # CodeQL workflow names a different job (e.g. 'Analyze with CodeQL' / 'Analyze
 # Code'), so requiring bare 'CodeQL' there would block PRs forever.
-for non_github_repo in GuardGuide android api contracts frontend guardguide.de secpal.app; do
+for non_github_repo in android api contracts frontend secpal.app; do
   non_github_payload="${payloads[$non_github_repo]}"
   if jq -e '.checks | any(.context == "CodeQL")' >/dev/null <<<"$non_github_payload"; then
     echo "Only the '.github' manifest entry may require the bare 'CodeQL' context; other repos must require their actual CodeQL job context (e.g. 'Analyze with CodeQL (<language>)' or 'Analyze Code (<language>)')." >&2
@@ -237,26 +295,9 @@ for non_github_repo in GuardGuide android api contracts frontend guardguide.de s
 done
 
 github_payload="${payloads[.github]}"
-assert_payload_has_context "$github_payload" "Validate PR Evidence"
-assert_payload_has_context "$github_payload" "Validate PR Title And Body Language"
 assert_payload_has_context "$github_payload" "Validate Signed PR Commits"
-assert_payload_has_context "$github_payload" "Work-Graph PR Advisory"
-assert_payload_has_context "$github_payload" "Work-Graph PR Gate"
 
-for non_github_repo in GuardGuide android api contracts frontend guardguide.de secpal.app; do
-  if jq -e '.checks | any(.context == "Work-Graph PR Advisory")' >/dev/null \
-    <<<"${payloads[$non_github_repo]}"; then
-    echo "The repository-local work-graph gate context must not be invented for unmanaged caller workflows" >&2
-    exit 1
-  fi
-  if jq -e '.checks | any(.context == "Work-Graph PR Gate")' >/dev/null \
-    <<<"${payloads[$non_github_repo]}"; then
-    echo "The repository-local hard-gate context must not be invented for unavailable caller workflows" >&2
-    exit 1
-  fi
-done
-
-for review_repo in .github GuardGuide android; do
+for review_repo in .github android; do
   review_payload="$(bash "$SYNC_SCRIPT" --repo "$review_repo" --print-review-payload)"
   assert_review_payload_exact "$review_payload"
 done
@@ -396,20 +437,24 @@ chmod +x "$fake_bin/gh"
 state_dir="$TMP_DIR/required-states"
 mkdir -p "$state_dir"
 for expected_repo in "${expected_repositories[@]}"; do
-  jq '.strict = true | .checks |= map(.app_id = null)' \
+  jq --arg repo "$expected_repo" --argjson apps "$EXPECTED_APP_BINDINGS_JSON" '.strict = false |
+    .checks |= map(if $apps[$repo][.context] == null then .app_id = null else . end)' \
     <<<"${payloads[$expected_repo]}" >"$state_dir/$expected_repo.json"
 done
 
-jq '
-  .checks |= map(
-    if .context == "Validate PR Evidence" or
-       .context == "Validate PR Title And Body Language" or
-       .context == "Validate Signed PR Commits"
-    then .app_id = 15368
-    else .app_id = null
-    end
-  )
-' "$state_dir/.github.json" >"$state_dir/.github.bound.json"
+# Existing live API/frontend producers remain bound even where the canonical
+# inventory permits any producer for a newly introduced context.
+for bound_repo in api frontend; do
+  jq '.checks |= map(
+    if .context == "Check License Compatibility" or .context == "Strict CSP" or .context == "Container Contract"
+    then .app_id = 15368 else . end
+  )' "$state_dir/$bound_repo.json" >"$state_dir/$bound_repo.bound.json"
+  mv "$state_dir/$bound_repo.bound.json" "$state_dir/$bound_repo.json"
+done
+
+# Exercise promotion of the evidence gate while preserving every other binding.
+jq '.checks |= map(select(.context != "Evidence Architecture PR Gate"))' \
+  "$state_dir/.github.json" >"$state_dir/.github.bound.json"
 mv "$state_dir/.github.bound.json" "$state_dir/.github.json"
 
 assert_mode_conflict() {
@@ -446,30 +491,51 @@ assert_mode_conflict conflicting-live --apply --apply-review-baseline
 assert_mode_conflict conflicting-print --repo api --print-payload --print-review-payload
 assert_mode_conflict repeated-mode --apply --apply
 
-unknown_review_apply_log="$TMP_DIR/unknown-review-apply.log"
-set +e
-unknown_review_apply_output="$(GH_CALL_LOG="$unknown_review_apply_log" PATH="$fake_bin" \
-  "$SHELL_BIN" "$SYNC_SCRIPT" --repo does-not-exist --apply-review-baseline 2>&1)"
-unknown_review_apply_status=$?
-set -e
+# Retired and substituted repositories must fail before any provider call.
+# Operations is private with independently owned protection, outside this
+# public required-check inventory.
+for unsupported_repository in operations Assure Visit does-not-exist; do
+  for operation in --print-payload --print-review-payload --apply --apply-review-baseline; do
+    unsupported_log="$TMP_DIR/$unsupported_repository-${operation#--}.log"
+    set +e
+    unsupported_output="$(GH_CALL_LOG="$unsupported_log" PATH="$fake_bin" \
+      "$SHELL_BIN" "$SYNC_SCRIPT" --repo "$unsupported_repository" "$operation" 2>&1)"
+    unsupported_status=$?
+    set -e
+    if [[ $unsupported_status -eq 0 || "$unsupported_output" != *"Unknown repository"* ]]; then
+      echo "Unsupported repository $unsupported_repository must fail clearly for $operation" >&2
+      exit 1
+    fi
+    if [[ -e "$unsupported_log" ]]; then
+      echo "Unsupported repository must fail before invoking gh" >&2
+      exit 1
+    fi
+  done
+done
 
-if [[ $unknown_review_apply_status -eq 0 || "$unknown_review_apply_output" != *"Unknown repository"* ]]; then
-  echo "Expected unknown review apply repository to fail clearly" >&2
-  echo "$unknown_review_apply_output" >&2
-  exit 1
-fi
-
-if [[ -e "$unknown_review_apply_log" ]]; then
-  echo "Unknown review repository must fail before invoking gh" >&2
-  cat "$unknown_review_apply_log" >&2
-  exit 1
-fi
+# Required-check enrollment must not expand review-baseline write authority.
+for operation in --print-review-payload --apply-review-baseline; do
+  deployment_review_log="$TMP_DIR/deployment-${operation#--}.log"
+  set +e
+  deployment_review_output="$(GH_CALL_LOG="$deployment_review_log" PATH="$fake_bin" \
+    "$SHELL_BIN" "$SYNC_SCRIPT" --repo deployment "$operation" 2>&1)"
+  deployment_review_status=$?
+  set -e
+  if [[ $deployment_review_status -ne 2 || "$deployment_review_output" != *"Review baseline is not managed for SecPal/deployment"* ]]; then
+    echo "Deployment review-baseline mode must be rejected without provider access" >&2
+    exit 1
+  fi
+  if [[ -e "$deployment_review_log" ]]; then
+    echo "Deployment review-baseline rejection must precede every provider call" >&2
+    exit 1
+  fi
+done
 
 review_log="$TMP_DIR/review.log"
 GH_CALL_LOG="$review_log" PATH="$fake_bin" "$SHELL_BIN" "$SYNC_SCRIPT" \
-  --repo GuardGuide --apply-review-baseline >/dev/null
+  --repo android --apply-review-baseline >/dev/null
 
-expected_review_call=$'PATCH\trepos/SecPal/GuardGuide/branches/main/protection/required_pull_request_reviews\t{"required_approving_review_count":0}'
+expected_review_call=$'PATCH\trepos/SecPal/android/branches/main/protection/required_pull_request_reviews\t{"required_approving_review_count":0}'
 if [[ "$(<"$review_log")" != "$expected_review_call" ]]; then
   echo "Review apply did not use the dedicated PATCH endpoint and exact payload" >&2
   cat "$review_log" >&2
@@ -489,21 +555,21 @@ fi
 remediation_failures=0
 expected_status_endpoint='repos/SecPal/.github/branches/main/protection/required_status_checks'
 expected_status_payload="$(
-  jq -c '{
-    strict: false,
-    checks: [
+  jq -c --argjson order "$(jq -c '.[".github"]' <<<"$EXPECTED_CONTEXTS_JSON")" '{
+    strict: true,
+    checks: ([
       .checks[]
       | {
           context,
           app_id: (if .app_id == null then -1 else .app_id end)
         }
-    ]
-  }' "$state_dir/.github.json"
+    ] + [{context: "Evidence Architecture PR Gate", app_id: 15368}])
+  } | .checks |= sort_by(.context as $context | $order | index($context))' "$state_dir/.github.json"
 )"
 expected_status_log="$(printf 'GET\t%s\t-\nPATCH\t%s\t%s' \
   "$expected_status_endpoint" "$expected_status_endpoint" "$expected_status_payload")"
 if [[ "$(<"$status_log")" != "$expected_status_log" ]]; then
-  echo "FAIL-FIRST F1: status apply must GET live state and PATCH only strict while preserving mixed bindings" >&2
+  echo "FAIL-FIRST F1: status apply must apply strict checks and preserve mixed App bindings" >&2
   cat "$status_log" >&2
   remediation_failures=$((remediation_failures + 1))
 fi
@@ -561,17 +627,18 @@ fi
 assert_sync_rejects_state() {
   local label="$1"
   local state_file="$2"
+  local repo="${3:-.github}"
   local log_file="$TMP_DIR/$label.log"
   local output status
 
   set +e
   output="$(GH_CALL_LOG="$log_file" GH_REQUIRED_STATE_FILE="$state_file" PATH="$fake_bin" \
-    "$SHELL_BIN" "$SYNC_SCRIPT" --repo .github --apply 2>&1)"
+    "$SHELL_BIN" "$SYNC_SCRIPT" --repo "$repo" --apply 2>&1)"
   status=$?
   set -e
 
-  if [[ $status -eq 0 || "$output" != *"SecPal/.github"* ]]; then
-    echo "Expected $label live state to fail clearly for SecPal/.github" >&2
+  if [[ $status -eq 0 || "$output" != *"SecPal/$repo"* ]]; then
+    echo "Expected $label live state to fail clearly for SecPal/$repo" >&2
     echo "$output" >&2
     exit 1
   fi
@@ -581,6 +648,69 @@ assert_sync_rejects_state() {
     exit 1
   fi
 }
+
+# Deployment's existing producer bindings are mandatory, never inferred
+# or relaxed when a live entry already has a conflicting identity.
+for binding in null -1 777; do
+  jq --argjson binding "$binding" '.checks[0].app_id = $binding' \
+    "$state_dir/deployment.json" >"$TMP_DIR/deployment-binding.json"
+  assert_sync_rejects_state "deployment-binding-$binding" "$TMP_DIR/deployment-binding.json" deployment
+done
+
+# The binding policy must reference exact canonical membership. Mutate only the
+# candidate inventory and exercise the same CLI; no live provider is available.
+original_sync_script="$SYNC_SCRIPT"
+for mutation in missing substituted duplicate; do
+  mutated_script="$TMP_DIR/$mutation-sync.sh"
+  case "$mutation" in
+    missing) sed '/^    "Evidence Architecture PR Gate",$/d' "$original_sync_script" >"$mutated_script" ;;
+    substituted) sed 's/^    "Evidence Architecture PR Gate",$/    "Evidence Architecture Gate",/' "$original_sync_script" >"$mutated_script" ;;
+    duplicate) sed 's/^    "Evidence Architecture PR Gate",$/    "Evidence Architecture PR Gate", "Evidence Architecture PR Gate",/' "$original_sync_script" >"$mutated_script" ;;
+  esac
+  SYNC_SCRIPT="$mutated_script"
+  if "$SHELL_BIN" "$SYNC_SCRIPT" --repo .github --print-payload >/dev/null 2>&1; then
+    echo "Canonical $mutation identity must fail in printed payloads" >&2
+    exit 1
+  fi
+  assert_sync_rejects_state "canonical-$mutation" "$state_dir/.github.json"
+done
+SYNC_SCRIPT="$original_sync_script"
+
+# The canonical fifteen checks preserve positive and unbound bindings.
+# The already-activated state is idempotent.
+jq -e '.strict == true and (.checks | length) == 15 and
+  ([.checks[].context] | unique | length) == 15 and
+  ([.checks[] | select(.app_id == 15368)] | length) == 7 and
+  ([.checks[] | select(.app_id == -1)] | length) == 8' \
+  <<<"$expected_status_payload" >/dev/null
+activated_state="$TMP_DIR/activated-state.json"
+printf '%s\n' "$expected_status_payload" >"$activated_state"
+activated_log="$TMP_DIR/activated.log"
+GH_CALL_LOG="$activated_log" GH_REQUIRED_STATE_FILE="$activated_state" PATH="$fake_bin" \
+  "$SHELL_BIN" "$SYNC_SCRIPT" --repo .github --apply >/dev/null
+if [[ "$(<"$activated_log")" != "$expected_status_log" ]]; then
+  echo "Already-activated exact identity must preserve the same payload" >&2
+  exit 1
+fi
+
+# Missing/unbound, malformed or substituted producer identity is never silently
+# normalized to the canonical producer for an already-present gate.
+for binding in null -1 777 0 '"15368"' 15368.5; do
+  binding_state="$TMP_DIR/gate-binding.json"
+  jq --argjson binding "$binding" '.checks |= map(
+    if .context == "Evidence Architecture PR Gate" then .app_id = $binding else . end
+  )' "$activated_state" >"$binding_state"
+  assert_sync_rejects_state "gate-binding-$binding" "$binding_state"
+done
+jq '.checks |= map(if .context == "Evidence Architecture PR Gate" then del(.app_id) else . end)' \
+  "$activated_state" >"$TMP_DIR/gate-missing-producer.json"
+assert_sync_rejects_state gate-missing-producer "$TMP_DIR/gate-missing-producer.json"
+jq '.checks |= map(if .context == "Evidence Architecture PR Gate" then .context = "Evidence Architecture Gate" else . end)' \
+  "$activated_state" >"$TMP_DIR/gate-substituted-context.json"
+assert_sync_rejects_state gate-substituted-context "$TMP_DIR/gate-substituted-context.json"
+jq '.checks += [.checks[] | select(.context == "Evidence Architecture PR Gate")]' \
+  "$activated_state" >"$TMP_DIR/gate-duplicate.json"
+assert_sync_rejects_state gate-duplicate "$TMP_DIR/gate-duplicate.json"
 
 missing_state="$TMP_DIR/missing-state.json"
 jq '.checks |= map(select(.context != "CodeQL"))' "$state_dir/.github.json" >"$missing_state"
@@ -680,10 +810,28 @@ GH_CALL_LOG="$all_status_log" GH_STATE_DIR="$state_dir" PATH="$fake_bin" \
   "$SHELL_BIN" "$SYNC_SCRIPT" --apply >/dev/null
 GH_CALL_LOG="$all_review_log" PATH="$fake_bin" "$SHELL_BIN" "$SYNC_SCRIPT" --apply-review-baseline >/dev/null
 
+# Every managed repository applies strictness without changing the live
+# producer identities. The separate .github promotion case adds its gate.
+for expected_repo in "${expected_repositories[@]}"; do
+  actual_payload="$(sed -n "/^PATCH[[:space:]]repos\/SecPal\/$expected_repo\/branches\/main\/protection\/required_status_checks[[:space:]]/p" "$all_status_log" | cut -f3-)"
+  if [[ "$expected_repo" == ".github" ]]; then
+    expected_payload="$expected_status_payload"
+  else
+    expected_payload="$(jq -c '.strict = true | .checks |= map(
+      if .app_id == null then .app_id = -1 else . end
+    )' "$state_dir/$expected_repo.json")"
+  fi
+  if [[ "$actual_payload" != "$expected_payload" ]]; then
+    echo "Required-check identity/binding preservation failed for SecPal/$expected_repo" >&2
+    exit 1
+  fi
+done
+
 status_repositories="$(sed -n 's#^PATCH[[:space:]]repos/SecPal/\([^/]*\)/branches/main/protection/required_status_checks.*#\1#p' "$all_status_log")"
 review_repositories="$(sed -n 's#^[^[:space:]]*[[:space:]]repos/SecPal/\([^/]*\)/branches/main/protection/required_pull_request_reviews.*#\1#p' "$all_review_log")"
-if [[ -z "$status_repositories" || "$review_repositories" != "$status_repositories" ]]; then
-  echo "Review baseline must iterate over the required-check managed repository set" >&2
+expected_review_repositories="$(printf '%s\n' "${expected_repositories[@]}" | grep -vx deployment)"
+if [[ "$status_repositories" != "$(printf '%s\n' "${expected_repositories[@]}")" || "$review_repositories" != "$expected_review_repositories" ]]; then
+  echo "Required checks must cover seven repositories while preserving the original review-baseline scope" >&2
   echo "Status repositories:" >&2
   echo "$status_repositories" >&2
   echo "Review repositories:" >&2
@@ -728,3 +876,35 @@ if grep -Fq 'repos/SecPal/api/' "$status_failure_log"; then
   cat "$status_failure_log" >&2
   exit 1
 fi
+
+# Activated safety requirements must survive the existing owner’s next sync.
+for safety_repo in .github contracts frontend secpal.app; do
+  safety_payload="$(bash "$SYNC_SCRIPT" --repo "$safety_repo" --print-payload)"
+  jq -e '.checks | any(.context == "auto-merge / Dependabot Source Safety" and .app_id == 15368)' \
+    <<<"$safety_payload" >/dev/null || {
+    echo "Activated source safety is missing from the canonical inventory: $safety_repo" >&2
+    exit 1
+  }
+done
+
+for safety_repo in .github contracts frontend secpal.app; do
+  jq '.checks |= map(if .context == "auto-merge / Dependabot Source Safety" then .app_id = 777 else . end)' \
+    "$state_dir/$safety_repo.json" >"$TMP_DIR/wrong-safety-producer.json"
+  assert_sync_rejects_state "wrong-safety-$safety_repo" "$TMP_DIR/wrong-safety-producer.json" "$safety_repo"
+done
+for pending_repo in api android frontend deployment; do
+  pending="$(bash "$SYNC_SCRIPT" --repo "$pending_repo" --print-pending-checks)"
+  jq -e --argjson pending "$pending" 'all(.checks[]; .context as $context | $pending | index($context) == null)' \
+    <<<"${payloads[$pending_repo]}" >/dev/null || {
+    echo "Unactivated identity leaked into apply payload: $pending_repo" >&2
+    exit 1
+  }
+done
+for expected_repo in "${expected_repositories[@]}"; do
+  jq -e 'all(.checks[]; .context != "auto-merge / Enable Auto-Merge" and
+    .context != "auto-merge / Skip Auto-Merge" and .context != "auto-merge / Check Auto-Merge Eligibility")' \
+    <<<"${payloads[$expected_repo]}" >/dev/null || {
+    echo "Informational enrollment job must not be required: $expected_repo" >&2
+    exit 1
+  }
+done

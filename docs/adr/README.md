@@ -60,7 +60,7 @@ What other options did we evaluate?
 ## Related
 
 - Issue #123
-- ADR-002
+- ADR-026
 - [External link](https://example.com)
 ```
 
@@ -70,13 +70,13 @@ Most ADR files are named: `YYYYMMDD-short-descriptive-title.md`
 
 Examples:
 
-- `20251027-event-sourcing-for-guard-book.md`
+- `20261002-client-trust-offline-recovery-adr026.md`
 - `20251028-postgresql-temporal-tables.md`
 - `20251030-digital-signature-strategy.md`
 
 Focused ADR series for a specific domain may use a domain-prefix plus four-digit number when the series is added as a documented set. The domain prefix avoids collisions with the numeric `ADR-NNN` identifiers used by the date-prefixed series:
 
-- `BRAND-0001-brand-architecture.md`
+- `BRAND-0007-secpal-product-family-architecture.md`
 - `BRAND-0002-typography.md`
 
 ## Index
@@ -85,39 +85,29 @@ Focused ADR series for a specific domain may use a domain-prefix plus four-digit
 
 ### Accepted
 
+- [ADR-026: Client Identity, Endpoint Trust, Offline Authorization, and Recovery](20261002-client-trust-offline-recovery-adr026.md) - 2026-10-02; owns client identity, endpoint trust and offline architecture; acceptance is not implementation or platform qualification
+- [ADR-025: Employment, Working Time, Absence, and Compensation Authorities](20261002-employment-time-absence-compensation-adr025.md) - 2026-10-02; owns employment and working-time, absence and compensation authorities
+- [BRAND-0007: SecPal Product Family Architecture](BRAND-0007-secpal-product-family-architecture.md) - 2026-09-20; owns the product-family hierarchy and its claim boundary
+- [ADR-024: Managed Operations Control Plane Authority and Trust Boundaries](20260906-managed-operations-control-plane-authority-adr024.md) - 2026-09-06; consumes ADR-023's ownership boundary without claiming control-plane implementation or production qualification
 - [ADR-023: Public Self-Hosting vs Private Managed Operations Boundary](20260824-public-self-hosting-private-managed-operations-adr023.md) - 2026-08-24; ownership boundary clarified under [#748](https://github.com/SecPal/.github/issues/748)
-- [ADR-022: Deployment Topology Evolution and High Availability](20260824-deployment-topology-high-availability-adr022.md) - 2026-08-24
+- [ADR-022: Deployment Topology Evolution and High Availability](20260824-deployment-topology-high-availability-adr022.md) - 2026-08-24; local HA, Managed capability profiles, and controlled cross-provider continuity refined under [#843](https://github.com/SecPal/.github/issues/843)
 - [ADR-021: OCI Supply-Chain and Vulnerability Evidence Architecture](20260824-oci-supply-chain-vulnerability-evidence-adr021.md) - 2026-08-24
-- [ADR-020: Production State, Recovery, and Cryptographic Authority Separation](20260824-production-state-recovery-authority-separation-adr020.md) - 2026-08-24
+- [ADR-020: Production State, Recovery, and Cryptographic Authority Separation](20260824-production-state-recovery-authority-separation-adr020.md) - 2026-08-24; Managed storage and failure-class-specific RecoverySet authority refined under [#843](https://github.com/SecPal/.github/issues/843)
 - [ADR-019: Production Edge and Layered Security](20260824-production-edge-layered-security-adr019.md) - 2026-08-24; DIRECT and PROTECTED modes rebaselined under [#768](https://github.com/SecPal/.github/issues/768)
-- [ADR-018: Production Host and Container Runtime](20260824-production-host-container-runtime-adr018.md) - 2026-08-24
-- [ADR-017: PostgreSQL 18 Canonical Database Baseline](20260824-postgresql-18-canonical-baseline-adr017.md) - 2026-08-24
-- [ADR-016: Native Work-Graph and Engineering Governance](20260824-native-work-graph-engineering-governance-adr016.md) - 2026-08-24; refines ADR-013
+- [ADR-018: Production Host and Container Runtime](20260824-production-host-container-runtime-adr018.md) - 2026-08-24; Managed FCOS/container refinement under [#1347](https://github.com/SecPal/.github/issues/1347)
+- [ADR-017: PostgreSQL 18 Canonical Database Baseline](20260824-postgresql-18-canonical-baseline-adr017.md) - 2026-08-24; Managed infrastructure-container refinement under [#1347](https://github.com/SecPal/.github/issues/1347)
+- [ADR-016: Native Work-Graph and Engineering Governance](20260824-native-work-graph-engineering-governance-adr016.md) - 2026-08-24; owns issue-first planning, native relationships and read-only resolution
 - [ADR-015: Global Identity Key Security](20260720-global-identity-key-security-adr015.md) - 2026-07-20
-- [ADR-014: Tenant, Identity, Employee, and Access Model](20260720-tenant-identity-access-model-adr014.md) - 2026-07-20
-- [BRAND-0001: Brand Architecture](BRAND-0001-brand-architecture.md) - 2026-06-13
 - [BRAND-0002: Typography](BRAND-0002-typography.md) - 2026-06-13
 - [BRAND-0003: Navigation Pattern](BRAND-0003-navigation-pattern.md) - 2026-06-13
-- [BRAND-0004: Footer Wording](BRAND-0004-footer-wording.md) - 2026-06-13
-- [BRAND-0005: Page Titles](BRAND-0005-page-titles.md) - 2026-06-13
+- [BRAND-0004: Footer Wording](BRAND-0004-footer-wording.md) - 2026-06-13; owns the two-line SecPal footer and the per-surface license and source-link rules
+- [BRAND-0005: Page Titles](BRAND-0005-page-titles.md) - 2026-06-13; owns the content-first title pattern and separator
 - [BRAND-0006: App UI Stack Ownership](BRAND-0006-app-ui-stack.md) - 2026-06-13
-- [ADR-013: Issue-First Planning Governance And Optional Project Board Mirror](20260415-issue-first-planning-governance-adr013.md) - 2026-04-15; refined by ADR-016
-
-### Proposed
-
-- [ADR-001: Event Sourcing for Guard Book Entries](20251027-event-sourcing-for-guard-book.md) - 2025-10-27; revalidation required before acceptance
-- [ADR-002: OpenTimestamp for Audit Trail](20251027-opentimestamp-for-audit-trail.md) - 2025-10-27; revalidation required before acceptance
-- [ADR-003: Offline-First Architecture](20251027-offline-first-architecture.md) - 2025-10-27; revalidation required before acceptance
-
-### Superseded
-
-- [ADR-009: Permission Inheritance Blocking & Leadership-Based Access Control](20251221-inheritance-blocking-and-leadership-access-control.md) - 2025-12-21; superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)
-- [ADR-008: User-Based Tenant Resolution for Multi-Tenant Architecture](20251219-user-based-tenant-resolution.md) - 2025-12-19; superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)
-- [ADR-007: Flexible Organizational Structure & Multi-Level Hierarchies](20251126-organizational-structure-hierarchy.md) - 2025-11-26; superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)
+- [ADR-012: Android Distribution](20260406-single-app-android-distribution-and-private-provisioning-adr012.md) - 2026-04-06; distribution routes, release tracks, artifact metadata and download surfaces
 
 ### Partially Superseded
 
-- [ADR-012: Single-App Android Distribution and Private Provisioning QR Architecture](20260406-single-app-android-distribution-and-private-provisioning-adr012.md) - 2026-04-06; partially superseded by [Epic #586](https://github.com/SecPal/.github/issues/586): frontend-issued provisioning QR/URL, enrollment-session, bootstrap-token, and dependent native coordination decisions are retired; `app.secpal`, its signing identity and version line, Play Store, GitHub Releases, Obtainium, and direct APK distribution, `apk.secpal.app`, Stable/Beta tracks and metadata paths, the `secpal.app/android` landing surface, and use of the same signed application package for normal, Device Owner, and profile-owner operation remain accepted
+- [ADR-014: Tenant, Identity, Employee, and Access Model](20260720-tenant-identity-access-model-adr014.md) - 2026-07-20; owns identity, tenant integrity and access; employment authority is defined in [ADR-025](20261002-employment-time-absence-compensation-adr025.md)
 - [ADR-011: Simplify Management Level from Model to Integer Field](20251227-simplify-management-level-to-integer-field-adr011.md) - 2025-12-27; partially superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)
 - [ADR-010: Activity Logging & Audit Trail Strategy](20251221-activity-logging-audit-trail-strategy.md) - 2025-12-24; partially superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)
 - [ADR-005: RBAC Design Decisions](20251111-rbac-design-decisions.md) - 2025-11-11; partially superseded by [ADR-014](20260720-tenant-identity-access-model-adr014.md)

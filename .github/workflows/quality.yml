@@ -1,5 +1,5 @@
 ---
-# SPDX-FileCopyrightText: 2025-2026 SecPal
+# SPDX-FileCopyrightText: 2025-2026 SecPal Contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Note: This workflow uses inline jobs instead of calling reusable workflows
@@ -39,12 +39,21 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.x"
+          node-version: "26.x"
 
       - name: Install Node dependencies
         run: npm ci
+
+      - name: Validate Node baseline governance
+        run: npm run test:node-baseline
+
+      - name: Validate patched Markdown toolchain
+        run: |
+          npm run test:markdown-toolchain
+          bash tests/markdownlint-precommit-config.sh
+          bash tests/preflight-markdownlint-scope.sh
 
       - name: Verify external workflow references
         env:
@@ -52,33 +61,8 @@ jobs:
           VERIFY_ACTION_PIN_PROVENANCE: "true"
         run: |
           bash tests/android-consumed-workflow-action-pins.sh
-          bash tests/reusable-copilot-instructions-provenance.sh
           bash tests/dependabot-auto-merge.sh
-
-  pr-review-workflow:
-    name: Finite PR Review Workflow
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Run guarded-action unit tests
-        run: python3 -m unittest tests/secpal-pr-review-actions-unit.py
-
-      - name: Run simple resolver unit tests
-        run: python3 -m unittest tests/secpal-resolve-fixed-threads-unit.py
-
-      - name: Run finite lifecycle-orchestration unit tests
-        run: python3 -m unittest tests/secpal-lifecycle-orchestration-unit.py
-
-      - name: Run finite skill policy tests
-        run: bash tests/secpal-pr-review-skill-policy.sh
-
-      - name: Run fake-GitHub and temporary-HOME integration tests
-        run: bash tests/secpal-pr-review-skill-integration.sh
+          node --test tests/dependabot-auto-merge-boundaries.mjs
 
   work-graph-resolver:
     name: Work-Graph Resolver
@@ -89,9 +73,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.x"
+          node-version: "26.x"
 
       # markdown-it provides the standards-compliant Markdown parsing the
       # structural acceptance-criteria check depends on.
@@ -107,23 +91,56 @@ jobs:
       - name: Run advisory audit tests
         run: python3 -m unittest tests/secpal-work-graph-audit.py
 
-      - name: Run Polyscope advisory contract tests
-        run: python3 -m unittest tests/polyscope-work-graph-advisory.py
+  evidence-architecture:
+    name: Evidence Architecture PR Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Run advisory PR gate behavior tests
-        run: python3 -m unittest tests/secpal-pr-advisory-unit.py
+      - name: Scan repository security
+        id: repository-security
+        # yamllint disable-line rule:line-length
+        uses: SecPal/.github/.github/actions/trivy-repository-scan@56f7ee88608c46e51da8641328d34cadcf299408 # v1.1.2
 
-      - name: Run graph-first replanning operation tests
-        run: python3 -m unittest tests/secpal-work-graph-replan-unit.py
+      - name: Require clean repository security
+        shell: bash
+        env:
+          SCAN_OUTCOME: ${{ steps.repository-security.outcome }}
+          GATE_STATE: ${{ steps.repository-security.outputs.gate-state }}
+        run: |
+          test "$SCAN_OUTCOME" = success
+          test "$GATE_STATE" = CLEAN
 
-      - name: Run Polyscope replanning contract tests
-        run: python3 -m unittest tests/polyscope-work-graph-replanning.py
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
-      - name: Run evidence-architecture governance tests
-        run: python3 tests/evidence-architecture-governance.py
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.x"
 
-      - name: Run PostgreSQL 18 baseline governance tests
+      - name: Install parser dependencies
+        run: npm ci
+
+      - name: Run PostgreSQL 18 baseline validation
         run: ./scripts/preflight.sh --postgresql-baseline-only
+
+      - name: Validate declared architecture
+        run: python3 -I scripts/secpal-evidence-architecture.py --repository-root . --repository SecPal/.github
+
+      - name: Prove active enforcement paths
+        run: |
+          python3 tests/secpal-evidence-architecture.py
+          python3 tests/evidence-architecture-governance.py
+          node --test tests/governance-repository-security.test.mjs
 
   vulnerability-policy:
     name: Vulnerability Policy
@@ -132,19 +149,59 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Real reviewed-VEX verification requires the protected document ancestors.
+          fetch-depth: 0
 
       - name: Setup Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements/vulnerability-policy.txt
+          cache-dependency-path: requirements/requirements.txt
 
       - name: Install vulnerability-policy dependencies
-        run: python3 -m pip install --requirement requirements/vulnerability-policy.txt
+        run: python3 -m pip install --requirement requirements/requirements.txt
 
       - name: Run vulnerability-policy contract tests
         run: python3 tests/secpal-vulnerability-policy-unit.py
+
+      - name: Run released-artifact re-evaluation contract tests
+        run: python3 tests/secpal-vulnerability-reevaluation-unit.py
+
+      - name: Run pre-build repository scan contract tests
+        run: python3 -m unittest tests/secpal-trivy-repository-scan-unit.py
+
+      - name: Replay pinned pre-build repository scanners
+        run: python3 tests/secpal-trivy-repository-scan-replay.py
+
+      - name: Replay pinned scanners with frozen vulnerability data
+        run: python3 tests/secpal-vulnerability-scanner-replay.py
+
+  dependabot-manifest-guard:
+    name: Dependabot Manifest Guard Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.x"
+
+      - name: Install parser dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run manifest coverage contract tests
+        run: node --test tests/dependabot-manifest-coverage.test.mjs
+
+      - name: Test runtime upgrade discovery and notification boundaries
+        run: python3 -m unittest tests/secpal-runtime-upgrades-unit.py
+
+      - name: Verify reusable workflow trust boundary
+        run: bash tests/dependabot-manifest-coverage-workflow.sh
 
   prettier:
     name: Check Code Formatting
@@ -155,9 +212,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.x"
+          node-version: "26.x"
 
       - name: Install Node dependencies
         run: npm ci
@@ -174,9 +231,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.x"
+          node-version: "26.x"
 
       - name: Install Node dependencies
         run: npm ci

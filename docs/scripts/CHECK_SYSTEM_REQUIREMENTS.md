@@ -51,7 +51,7 @@ If you want to run workflow linting locally outside pre-commit and CI, install `
 
 - Git user.name - critical
 - Git user.email - critical
-- GPG commit signing - recommended
+- SSH commit signing - required by SecPal; no GPG/OpenPGP signing authority
 
 ### 2. API Repository (Laravel + Native PHP Runtime)
 
@@ -80,7 +80,7 @@ If you want to run workflow linting locally outside pre-commit and CI, install `
 
 **Node.js & Package Managers:**
 
-- Node.js 22.x+ - critical
+- Node.js 26.x - critical; Node 26 (Current) is the canonical supported baseline
 - npm - critical
 - yarn - optional
 - pnpm - optional
@@ -96,7 +96,7 @@ If you want to run workflow linting locally outside pre-commit and CI, install `
 
 **Node.js & npm:**
 
-- Node.js 22.x+ - critical
+- Node.js 26.x - critical; Node 26 (Current) is the canonical supported baseline
 - npm - critical
 
 **Local Dependencies (contracts/node_modules):**
@@ -107,7 +107,7 @@ If you want to run workflow linting locally outside pre-commit and CI, install `
 
 **Node.js & npm:**
 
-- Node.js 22.x+ - critical
+- Node.js 26.x - critical; Node 26 (Current) is the canonical supported baseline
 - npm - critical
 
 **Java & Android SDK:**
@@ -228,12 +228,17 @@ cd /path/to/api
 php artisan test
 ```
 
-### "GPG commit signing not configured"
+### "SSH commit signing not configured"
 
 ```bash
-git config --global commit.gpgsign true
-git config --global user.signingkey <your-gpg-key-id>
+git config --get gpg.format
+git verify-commit HEAD
 ```
+
+The configured format must be `ssh`; Git's `gpg.format` option name does not
+authorize OpenPGP signing. Preserve existing SSH keys and configuration. If
+the signing authority is unavailable, stop at the credential boundary and see
+[Signing Commits](../../CONTRIBUTING.md#signing-commits).
 
 ## Future Enhancements
 

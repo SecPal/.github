@@ -9,15 +9,14 @@ This file is the concise, provider-neutral runtime baseline for work in this
 repository. Path-specific review criteria live in focused instruction files,
 including `.github/instructions/github-workflows.instructions.md`.
 
-Work structure, ordering, selection, delivery, and evidence semantics are defined
-once in `docs/work-graph-contract.md`. Evidence-pipeline and external-system
-architecture semantics are defined once in `docs/evidence-architecture-contract.md`.
-These canonical contracts are organization-wide governance sources; repository
-baselines may add stricter stack-specific rules but must not weaken or restate
-them divergently.
+Use GitHub PRs, reviews, checks, issues and native issue relationships for delivery
+and planning. Evidence-pipeline and external-system architecture requirements
+remain defined in `docs/evidence-architecture-contract.md`.
 
 ## Scope and Safety
 
+- Use the assigned Herdr checkout and the [workspace lifecycle](WORKSPACE_SETUP.md)
+  for product development on `secpal.dev`.
 - Inspect `git status --short --branch` and the relevant repository context
   before writing. Preserve existing changes and never overwrite work you do not
   own.
@@ -76,14 +75,17 @@ them divergently.
   2. security, privacy, data integrity, lifecycle, and rollout risk;
   3. avoidable complexity, duplication, and opportunities for bounded
      simplification.
-- Green CI is supporting evidence, not a substitute for reviewing behavior and
-  invariants. Do not weaken meaningful CI merely to shorten or reduce runs.
+- Green CI supports review of behavior and invariants. Preserve meaningful CI.
+- Use native GitHub review threads and required checks. Resolve genuine findings
+  and merge through the existing protection rules when authorized.
+- Keep a Ready PR Ready; request re-review directly when needed.
+- Reuse successful validation until a relevant source, dependency or configuration
+  change invalidates it. Run focused checks for the changed area.
 
 ## Commits and Communication
 
-- All commits must be cryptographically signed. SSH and OpenPGP signatures are
-  both valid; use the user's existing Git signing configuration without
-  changing its format.
+- Sign commits with the existing SSH identity and configuration. Every PR
+  commit must have GitHub `verification.verified == true`.
 - Never use `--no-verify` or force-push.
 - Keep GitHub-facing communication in English. Make findings concise,
   provider-neutral, actionable, and supported by file/line evidence.
@@ -93,18 +95,13 @@ them divergently.
 - Do not add AI attribution, generated-by wording, or AI co-author trailers
   unless the task specifically concerns documenting AI tooling behavior.
 
-## Changelog and Tracking
+## Pull Requests and Tracking
 
-- Update a product `CHANGELOG.md` only when a change materially affects users,
-  a public API or contract, security behavior, deployment or operators,
-  releases, or significant reliability or performance behavior. Governance
-  changes may be recorded in this repository's own changelog when useful.
+- Follow the [pull request guidance](CONTRIBUTING.md#pull-requests) so the
+  delivered change and its relevant impact are clear in the PR.
 - Create an out-of-scope issue only when the finding is technically proven,
   material, not already tracked, unsuitable for a small in-scope fix, and can
   be expressed with concrete acceptance criteria.
-- Delegate every work-graph decision to `docs/work-graph-contract.md`; do not
-  restate its decomposition, topology, selection, replanning, or evidence
-  semantics locally.
 - Delegate evidence/external-system architecture decisions to
   `docs/evidence-architecture-contract.md`; do not redefine its layer,
   invariant-ownership, diagnosability, or anti-loop semantics locally.
@@ -115,6 +112,6 @@ them divergently.
   values in source, logs, fixtures, or generated output.
 - Preserve explicit security boundaries, least authority, reproducible
   dependencies, and fail-closed behavior when changing governance automation.
-- This repository is not release-versioned; keep any governance changelog
-  chronological and keep shared contracts compatible until proven callers have
-  migrated.
+- Publish shared workflows and actions on the
+  [shared component release line](.github/workflows/README.md#dependabot-shared-component-updates)
+  and keep shared contracts compatible until callers have migrated.

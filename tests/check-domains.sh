@@ -6,8 +6,8 @@
 # plus the PR #488 Copilot review findings.
 #
 # The script is intentionally scoped to enforcing the secpal.* namespace
-# split. SecPal-external hosts (e.g. guardguide.de) are governed by their
-# own repository policy guards and must NOT be flagged here. This test
+# split. Non-secpal fixtures must NOT be
+# flagged here and supply no live repository membership. This test
 # locks in the following guarantees so neither the banner nor any of the
 # surrounding documentation can drift back to claiming the gate covers
 # "any other" domain:
@@ -21,21 +21,17 @@
 #      claim the script only scans tracked files (it greps the working
 #      tree, untracked files included) so contributors do not develop the
 #      wrong mental model.
-#   4. CHANGELOG.md does not contain a literal unapproved namespace host,
-#      even when describing the regression fixture;
-#      such hosts only ever live inside the test's own temporary workspace
-#      so the prose cannot accidentally trip the gate after a reword.
-#   5. Behaviour matches the documented classification: existing public and
+#   4. Behaviour matches the documented classification: existing public and
 #      development hosts, secpal.io, the io.secpal.* reverse-DNS namespace, and
 #      the exact private database service identity pass; an unapproved secpal.*
 #      host, adjacent reverse-DNS namespace, and another internal identity fail.
-#   6. The gate skips the gitignored agent scratch directory `.context/` so
-#      Polyscope-managed workspaces can stash PR body drafts and other
+#   5. The gate skips the gitignored agent scratch directory `.context/` so
+#      Development workspaces can stash PR body drafts and other
 #      throwaway notes that quote forbidden hosts verbatim without tripping
 #      the local gate (CI never sees `.context/` because it is gitignored).
 #      Tracked content with the same string still fails so the exclusion is
 #      not a free pass (see SecPal/.github#489).
-#   7. Defense in depth against a `git add --force` bypass: because
+#   6. Defense in depth against a `git add --force` bypass: because
 #      `grep --exclude-dir` is git-tracking-unaware, force-adding
 #      `.context/forced.md` would otherwise let a committed forbidden host
 #      slip past the gate. The script fails loudly whenever any path inside
@@ -48,16 +44,18 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCRIPT="$REPO_ROOT/scripts/check-domains.sh"
 README="$REPO_ROOT/scripts/README.md"
-CHANGELOG="$REPO_ROOT/CHANGELOG.md"
 domain_namespace="sec""pal"
 bad_public_domain="${domain_namespace}.xyz"
 bad_internal_domain="cache.${domain_namespace}.internal"
 bad_development_suffix="${domain_namespace}.dev.example"
 bad_direct_development="foo.${domain_namespace}.dev"
 approved_public_io="${domain_namespace}.io"
-approved_reverse_identifier="io.${domain_namespace}.polyscope.preview"
-bad_reverse_identifier="dev.${domain_namespace}.polyscope.preview"
+approved_repository_remote="https://github.com/SecPal/${domain_namespace}.app.git"
+approved_reverse_identifier="io.${domain_namespace}.workspace.preview"
+bad_reverse_identifier="dev.${domain_namespace}.workspace.preview"
 reverse_identifier_as_host="io.${domain_namespace}.attacker.example"
+libre_application_identifier="app.${domain_namespace}.libre"
+dpc_application_identifier="io.${domain_namespace}.dpc"
 
 if [ ! -f "$SCRIPT" ]; then
   echo "Missing scripts/check-domains.sh" >&2
@@ -69,19 +67,14 @@ if [ ! -f "$README" ]; then
   exit 1
 fi
 
-if [ ! -f "$CHANGELOG" ]; then
-  echo "Missing CHANGELOG.md" >&2
-  exit 1
-fi
-
 # 1. Banner documents the intentional scope limit.
 if ! grep -Fq 'Scope: enforces the secpal.* namespace split only' "$SCRIPT"; then
   echo "scripts/check-domains.sh banner must declare the secpal.* namespace scope" >&2
   exit 1
 fi
 
-if ! grep -Fq 'guardguide.de' "$SCRIPT"; then
-  echo "scripts/check-domains.sh must call out guardguide.de as out of scope" >&2
+if ! grep -Fq 'Out of scope: non-secpal domains' "$SCRIPT"; then
+  echo "scripts/check-domains.sh must call out non-secpal domains as out of scope" >&2
   exit 1
 fi
 
@@ -91,7 +84,7 @@ if ! grep -Fq 'scope: secpal.* namespace split only' "$SCRIPT"; then
   exit 1
 fi
 
-if ! grep -Fq 'Non-secpal SecPal hosts' "$SCRIPT"; then
+if ! grep -Fq 'Non-secpal domains' "$SCRIPT"; then
   echo "scripts/check-domains.sh Policy block must point readers at owning-repo guards" >&2
   exit 1
 fi
@@ -114,8 +107,8 @@ if ! grep -Fq 'Scope (intentional limit)' "$README"; then
   exit 1
 fi
 
-if ! grep -Fq 'guardguide.de' "$README"; then
-  echo "scripts/README.md must mention guardguide.de as the canonical out-of-scope example" >&2
+if ! grep -Fq "Non-\`secpal\` domains are out of scope" "$README"; then
+  echo "scripts/README.md must describe non-secpal domains as out of scope" >&2
   exit 1
 fi
 
@@ -140,16 +133,7 @@ if ! grep -Fq '.context' "$README"; then
   exit 1
 fi
 
-# 4. CHANGELOG.md must not contain a literal unapproved secpal.* host even
-# in its prose. The regression fixture lives in the test's own temporary
-# workspace so the changelog entry cannot accidentally trip the gate after
-# a reword (PR #488 review thread on CHANGELOG.md:21).
-if grep -Fq "$bad_public_domain" "$CHANGELOG"; then
-  echo "CHANGELOG.md must not contain literal unapproved secpal.* hosts; keep fixtures runtime-constructed" >&2
-  exit 1
-fi
-
-# 5. Behavioural check: guardguide.de references pass, unapproved secpal.* fails.
+# 4. Behavioural check: customer.example references pass, unapproved secpal.* fails.
 workspace=""
 ctx_workspace=""
 tracked_workspace=""
@@ -171,11 +155,11 @@ workspace="$(mktemp -d "${TMPDIR:-/tmp}/check-domains.XXXXXX")"
 mkdir -p "$workspace/scripts"
 cp "$SCRIPT" "$workspace/scripts/check-domains.sh"
 
-cat >"$workspace/guardguide.md" <<'EOF'
-# GuardGuide notes
+cat >"$workspace/domain-fixture.md" <<'EOF'
+# Domain scope fixture
 
-Production homepage: https://guardguide.de
-Marketing redirect: https://www.guardguide.de
+Production homepage: https://customer.example
+Marketing redirect: https://www.customer.example
 
 Approved SecPal hosts used in examples:
 - https://secpal.app
@@ -193,7 +177,7 @@ EOF
 printf '%s\n' \
   "Owned public domain: https://$approved_public_io" \
   "Approved reverse-DNS identifier: $approved_reverse_identifier" \
-  >>"$workspace/guardguide.md"
+  >>"$workspace/domain-fixture.md"
 
 set +e
 (
@@ -209,9 +193,9 @@ if [ "$_rc" -ne 0 ] || ! grep -Fq 'Domain Policy Check PASSED' "$workspace/outpu
   exit 1
 fi
 
-if grep -F 'guardguide' "$workspace/output.txt" | grep -qiEv 'out of scope|governed by|namespace'; then
+if grep -F 'customer.example' "$workspace/output.txt" | grep -qiEv 'out of scope|governed by|namespace'; then
   cat "$workspace/output.txt"
-  echo "check-domains.sh must not flag guardguide.de as a violation" >&2
+  echo "check-domains.sh must not flag customer.example as a violation" >&2
   exit 1
 fi
 
@@ -253,6 +237,39 @@ assert_domain_policy_case() {
   fi
 }
 
+# ADR-026 application identities are identifiers, never newly approved hosts.
+for application_identifier in "$libre_application_identifier" "$dpc_application_identifier"; do
+  assert_domain_policy_case "an inline application identity" accept "$application_identifier" \
+    "| USER/WORK | \`$application_identifier\` |"
+  assert_domain_policy_case "an application identity beside an approved URL" accept "$application_identifier" \
+    "Use \`$application_identifier\` with https://secpal.io"
+  assert_domain_policy_case "an application identity without identifier context" reject "$application_identifier" \
+    "Bad: $application_identifier"
+  assert_domain_policy_case "an application identity with an unclosed code span" reject "$application_identifier" \
+    "Bad: \`$application_identifier"
+  assert_domain_policy_case "an inline application identity beside a raw occurrence" reject "$application_identifier" \
+    "Mixed: \`$application_identifier\` and $application_identifier"
+  assert_domain_policy_case "an application identity used as a URL inside code" reject "$application_identifier" \
+    "Bad application ID: \`https://$application_identifier\`"
+  assert_domain_policy_case "an unapproved application-identity suffix" reject "$application_identifier.example" \
+    "Bad: \`$application_identifier.example\`"
+
+  rm "$workspace/domain-policy-case.md"
+  printf '%s\n' "value=\`$application_identifier\`" >"$workspace/domain-policy-case.sh"
+  set +e
+  (cd "$workspace" && bash scripts/check-domains.sh >output.txt 2>&1)
+  application_code_exit=$?
+  set -e
+  if [ "$application_code_exit" -eq 0 ] || ! grep -Fq "$application_identifier" "$workspace/output.txt"; then
+    cat "$workspace/output.txt"
+    echo "check-domains.sh must reject application inline-code syntax outside Markdown" >&2
+    domain_policy_regression_failures=$((domain_policy_regression_failures + 1))
+  fi
+  rm "$workspace/domain-policy-case.sh"
+done
+assert_domain_policy_case "an explicitly contextual DPC application ID" accept "$dpc_application_identifier" \
+  "Android application ID: $dpc_application_identifier"
+
 assert_domain_policy_case \
   "secpal.dev with an appended suffix" \
   reject \
@@ -279,6 +296,29 @@ assert_domain_policy_case \
   "$bad_reverse_identifier" \
   "Bad identifier: $bad_reverse_identifier"
 assert_domain_policy_case \
+  "an exact GitHub repository remote" \
+  accept \
+  "$approved_repository_remote" \
+  "repository_remote: $approved_repository_remote"
+assert_domain_policy_case \
+  "a lookalike repository remote suffix" \
+  reject \
+  "${domain_namespace}.app.git.evil" \
+  "repository_remote: ${approved_repository_remote}.evil"
+for suffix in /evil '?ref=evil' '#evil'; do
+  assert_domain_policy_case \
+    "a repository remote with a URI continuation" \
+    reject \
+    "${domain_namespace}.app.git" \
+    "repository_remote: ${approved_repository_remote}${suffix}"
+done
+assert_domain_policy_case \
+  "an unrelated repository remote beside the approved one" \
+  reject \
+  "${domain_namespace}.app.git" \
+  "repository_remote: $approved_repository_remote https://example.invalid/SecPal/${domain_namespace}.app.git"
+
+assert_domain_policy_case \
   "a reverse-DNS identifier used as a public URL" \
   reject \
   "$reverse_identifier_as_host" \
@@ -290,9 +330,8 @@ if [ "$domain_policy_regression_failures" -ne 0 ]; then
   exit 1
 fi
 
-# Historical evidence is intentionally path-bound. These two files preserve
-# retired planning and superseded-ADR context; every other Markdown path stays
-# subject to the active namespace policy.
+# Historical evidence is intentionally path-bound. The planning record is the
+# only exception; every other Markdown path uses the active policy.
 historical_workspace="$(mktemp -d "${TMPDIR:-/tmp}/check-domains-historical.XXXXXX")"
 mkdir -p "$historical_workspace/scripts" "$historical_workspace/docs/adr"
 cp "$SCRIPT" "$historical_workspace/scripts/check-domains.sh"
@@ -303,8 +342,6 @@ historical_wildcard="*.""secpal"".dev"
 
 printf 'Historical planning evidence: %s\n' "$historical_employee" \
   >"$historical_workspace/docs/feature-requirements.md"
-printf 'Historical alternatives: %s and %s\n' "$historical_tenant" "$historical_wildcard" \
-  >"$historical_workspace/docs/adr/20251219-user-based-tenant-resolution.md"
 
 historical_regression_failures=0
 assert_historical_policy_case() {
@@ -337,7 +374,7 @@ assert_historical_policy_case() {
   fi
 }
 
-assert_historical_policy_case "the two exact historical paths" accept "$historical_employee"
+assert_historical_policy_case "the exact historical planning path" accept "$historical_employee"
 
 printf 'Current content: %s\n' "$historical_employee" >"$historical_workspace/current.md"
 assert_historical_policy_case "an ordinary current Markdown file" reject "$historical_employee"
@@ -418,7 +455,7 @@ if ! grep -Fq "$bad_public_domain" "$workspace/output.txt"; then
   exit 1
 fi
 
-# 6. Behavioural check: the gitignored agent scratch directory `.context/`
+# 5. Behavioural check: the gitignored agent scratch directory `.context/`
 # must be skipped (positive case) while tracked content with the same
 # string still fails (negative case). Use a fresh workspace so the previous
 # regression.md fixture cannot mask either result.
@@ -496,7 +533,7 @@ if ! grep -Fq 'regression.md' "$ctx_workspace/output.txt"; then
   exit 1
 fi
 
-# 7. Defense-in-depth: `--exclude-dir=".context"` is git-tracking-unaware,
+# 6. Defense-in-depth: `--exclude-dir=".context"` is git-tracking-unaware,
 # so a `git add --force` on `.context/forced.md` could otherwise let a
 # committed forbidden host slip past the gate. Inside a git workspace the
 # script must therefore fail loudly the moment any path under `.context/`

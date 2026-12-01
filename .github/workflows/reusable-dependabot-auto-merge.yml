@@ -4,7 +4,14 @@
 # Reusable Dependabot Auto-Merge Workflow
 # Automatically merges Dependabot PRs based on configurable phase/policy
 #
-# Usage in other repositories:
+# Usage in other repositories (explicit caller ceiling; reads cannot be added
+# by a reusable workflow when the caller grants none):
+#   permissions:
+#     contents: write
+#     pull-requests: write
+#     checks: read
+#     statuses: read
+#     attestations: read
 #   jobs:
 #     auto-merge:
 #       uses: SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml@<trusted-commit-sha>
@@ -13,6 +20,10 @@
 #
 # For cross-repository callers, pin to a reviewed immutable commit SHA. A
 # moving branch ref or stale tag can silently preserve obsolete behavior.
+#
+# Callers must reconcile all PR head, label, draft and target changes. Require
+# source-safety before any enrollment (including phase 1);
+# enrollment remains informational and manual operator requests stay untouched.
 #
 # Strategy:
 #   Phase 1 (default): PATCH updates auto-merge ✅, MINOR/MAJOR require review
@@ -31,15 +42,62 @@ on:
         required: false
         default: "1"
         type: string
+      allowed-ecosystems:
+        description: "Verified dependency ecosystems allowed for this caller (comma-separated)"
+        required: false
+        type: string
+        default: "github_actions,npm_and_yarn,composer,gradle,bundler"
+      workflow-paths:
+        description: "Optional JSON allowlist of Actions workflow paths; empty means all workflow files"
+        required: false
+        type: string
+        default: "[]"
+      shared-sha-workflow-paths:
+        description: "Deprecated compatibility input. Internal updates are verified from the exact caller diff."
+        type: string
+        default: "[]"
+      pip-manifest-path:
+        description: "Optional exact hash-locked requirements file for callers with required native qualification"
+        required: false
+        type: string
+        default: ""
+      pip-plain-manifest-paths:
+        description: "Exact requirements files for a repository with required native installation checks"
+        type: string
+        default: "[]"
+      gradle-wrapper-path:
+        description: "Exact Gradle wrapper properties path for checksum-verified patches"
+        type: string
+        default: ""
+      pre-commit-path:
+        description: "Optional exact .pre-commit-config.yaml path for authenticated hook updates"
+        type: string
+        default: ""
+      docker-rules:
+        description: "Explicit image, Containerfile paths, numeric release line, tag suffix, digestRefresh, digestRefreshOnly, and enforceLine opt-ins"
+        type: string
+        default: "[]"
       merge-method:
-        description: "Merge method: merge, squash, or rebase"
+        description: "Automatic merge method: squash"
         required: false
         default: "squash"
         type: string
+      publisher-events:
+        description: "Use the scoped SecPal merger App for repositories with downstream push workflows"
+        default: false
+        type: boolean
+    secrets:
+      dependabot-merger-private-key:
+        required: false
+
+# Enrollment uses no Actions cache; prevent cache access across the reusable call.
+cache-mode: none
 
 permissions:
   contents: write
   pull-requests: write
+  checks: read
+  statuses: read
 
 jobs:
   # Determine if this PR is eligible for auto-merge
@@ -52,9 +110,16 @@ jobs:
     # https://docs.github.com/en/code-security/dependabot/working-with-dependabot/automating-dependabot-with-github-actions#enable-auto-merge-on-a-pull-request
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      attestations: read
     outputs:
       should-auto-merge: ${{ steps.check.outputs.should-auto-merge }}
       update-type: ${{ steps.check.outputs.update-type }}
+      policy-rejection: ${{ steps.source.outputs.policy-rejection }}
+      verified-base: ${{ steps.source.outputs.base }}
+      workflow-write: ${{ steps.source.outputs.workflow-write }}
     steps:
       - name: Dependabot metadata
         id: metadata
@@ -63,62 +128,859 @@ jobs:
         with:
           github-token: "${{ github.token }}"
 
+      - name: Verify Dependabot source boundary
+        id: source
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          ALLOWED_ECOSYSTEMS: ${{ inputs.allowed-ecosystems }}
+          VERIFIED_DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          WORKFLOW_PATHS: ${{ inputs.workflow-paths }}
+          GH_TOKEN: ${{ github.token }}
+          VERIFIER_REVISION: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          PIP_MANIFEST_PATH: ${{ inputs.pip-manifest-path }}
+          PIP_PLAIN_MANIFEST_PATHS: ${{ inputs.pip-plain-manifest-paths }}
+          GRADLE_WRAPPER_PATH: ${{ inputs.gradle-wrapper-path }}
+          PRE_COMMIT_PATH: ${{ inputs.pre-commit-path }}
+          DOCKER_RULES: ${{ inputs.docker-rules }}
+        with:
+          script: |
+            core.setOutput('verified', 'false');
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const expected = context.payload.pull_request.head.sha;
+            const read = async () => (await github.rest.pulls.get({ owner, repo, pull_number })).data;
+            const pr = await read();
+            core.setOutput('labels', JSON.stringify(pr.labels?.map(label => label.name) || []));
+            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft ||
+                pr.user.login !== 'dependabot[bot]' || pr.user.type !== 'Bot' ||
+                pr.head.repo?.full_name !== `${owner}/${repo}` || pr.head.sha !== expected) return;
+            const ecosystem = process.env.PACKAGE_ECOSYSTEM;
+            if (!process.env.ALLOWED_ECOSYSTEMS.split(',').includes(ecosystem)) return;
+            const verifiedDependencies = JSON.parse(process.env.VERIFIED_DEPENDENCIES || 'null');
+            if (!Array.isArray(verifiedDependencies) || !verifiedDependencies.length) return;
+            const sharedSyntax = /^SecPal\/\.github(?:\/|$)/i;
+            const shared = ecosystem === 'github_actions' &&
+              verifiedDependencies.some(item => sharedSyntax.test(item?.dependencyName));
+            if (shared) {
+              core.setOutput('shared-classification', 'UNVERIFIABLE');
+              if (verifiedDependencies.some(item => !sharedSyntax.test(item?.dependencyName))) return;
+            }
+            // Branch-derived metadata is not path authorization. Read only the
+            // accepted base configuration; never load code from the PR head.
+            let config;
+            try {
+              config = (await github.rest.repos.getContent({ owner, repo,
+                path: '.github/dependabot.yml', ref: pr.base.sha })).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              config = (await github.rest.repos.getContent({ owner, repo,
+                path: '.github/dependabot.yaml', ref: pr.base.sha })).data;
+            }
+            if (config.type !== 'file' || config.encoding !== 'base64' || !config.content) return;
+            const configured = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
+              begin
+                input = JSON.parse(STDIN.read)
+                config = YAML.safe_load(input.fetch('config'), permitted_classes: [], permitted_symbols: [], aliases: false)
+                raise 'unsupported config' unless config.fetch('version') == 2
+                matching = config.fetch('updates').select do |entry|
+                  entry.fetch('package-ecosystem') == input.fetch('ecosystem') &&
+                    entry.fetch('target-branch', input.fetch('default_branch')) == input.fetch('target')
+                end
+                directories = matching.flat_map { |entry| entry.key?('directories') ? entry.fetch('directories') : [entry.fetch('directory')] }
+                pip_groups = matching.flat_map do |entry|
+                  next [] unless input.fetch('ecosystem') == 'pip'
+                  entry.fetch('groups', {}).filter_map do |name, group|
+                    next unless group['group-by'] == 'dependency-name' &&
+                      group.fetch('applies-to', 'version-updates') == 'version-updates'
+                    { name: name, multipleDirectories: entry.key?('directories') }
+                  end
+                end
+                print JSON.generate({ directories: directories, pipGroups: pip_groups })
+              rescue StandardError
+                exit 1
+              end
+            `], { input: JSON.stringify({ config: Buffer.from(config.content, 'base64').toString('utf8'),
+              ecosystem: ({ npm_and_yarn: 'npm', github_actions: 'github-actions', pre_commit: 'pre-commit' })[ecosystem] || ecosystem,
+              target: pr.base.ref, default_branch: context.payload.repository.default_branch }),
+              encoding: 'utf8', env: { PATH: process.env.PATH }, timeout: 10000, maxBuffer: 1024 * 1024 });
+            if (configured.status !== 0) return;
+            const { directories, pipGroups } = JSON.parse(configured.stdout);
+            // Exact paths only; unsupported globs and noncanonical paths fail closed.
+            if (!Array.isArray(directories) || !directories.length || !directories.every(directory =>
+                typeof directory === 'string' && (directory === '/' ||
+                  /^\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(directory) &&
+                  directory.split('/').every(part => part !== '.' && part !== '..')))) return;
+            const prefixes = directories.map(directory => directory === '/' ? '' : directory.slice(1) + '/');
+            const manifests = {
+              npm_and_yarn: ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml'],
+              composer: ['composer.json', 'composer.lock'],
+              bundler: ['Gemfile', 'Gemfile.lock'],
+              gradle: ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts',
+                'variables.gradle', 'gradle/libs.versions.toml', 'app/build.gradle', 'app/build.gradle.kts',
+                'app/gradle.lockfile', 'dpc/build.gradle', 'dpc/gradle.lockfile'],
+            };
+            const workflowPaths = JSON.parse(process.env.WORKFLOW_PATHS || '[]');
+            if (!Array.isArray(workflowPaths) || !workflowPaths.every(path =>
+                typeof path === 'string' && /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path))) return;
+            const pipPath = process.env.PIP_MANIFEST_PATH;
+            const plainPaths = ecosystem === 'pip' ? JSON.parse(process.env.PIP_PLAIN_MANIFEST_PATHS || '[]') : [];
+            if (!Array.isArray(plainPaths) || (plainPaths.length &&
+                (pipPath || plainPaths.length !== new Set(plainPaths).size || plainPaths.length !== directories.length ||
+                 plainPaths.some(path => typeof path !== 'string' ||
+                   !/^requirements\/(?:[a-z][a-z0-9-]*\/)?requirements\.txt$/.test(path) ||
+                   !prefixes.some(prefix => path === prefix + 'requirements.txt'))))) return;
+            const isWrapper = ecosystem === 'gradle' &&
+              verifiedDependencies.some(dependency => dependency?.dependencyName === 'gradle-wrapper');
+            const wrapperPath = isWrapper && process.env.GRADLE_WRAPPER_PATH;
+            if (isWrapper && !wrapperPath) return;
+            if (ecosystem === 'gradle' && !isWrapper && verifiedDependencies.some(dependency =>
+                dependency?.packageEcosystem !== ecosystem || typeof dependency.newVersion !== 'string' ||
+                !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){1,3}$/.test(dependency.newVersion) ||
+                (dependency.newVersion.startsWith('0.') && dependency.updateType !== 'version-update:semver-patch'))) return;
+            const rules = ecosystem === 'docker' ? JSON.parse(process.env.DOCKER_RULES || '[]') : [];
+            if (!Array.isArray(rules) || !rules.every(rule => rule && Array.isArray(rule.paths))) return;
+            const matchingRules = rules.filter(rule => rule.image === verifiedDependencies[0]?.dependencyName);
+            if (ecosystem === 'docker' && matchingRules.length !== 1) return;
+            const [dockerRule] = matchingRules;
+            const allowed = path => typeof path === 'string' && (ecosystem === 'github_actions'
+              ? /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) &&
+                directories.includes('/') && (shared || !workflowPaths.length || workflowPaths.includes(path))
+              : prefixes.some(prefix => ecosystem === 'pip'
+                ? (plainPaths.includes(path) && path === prefix + 'requirements.txt') ||
+                  (path === pipPath && path.startsWith(prefix) && /^[A-Za-z0-9_.-]*requirements[A-Za-z0-9_.-]*\.txt$/.test(path.slice(prefix.length)))
+                : wrapperPath ? path === wrapperPath && path === prefix + 'gradle/wrapper/gradle-wrapper.properties'
+                : ecosystem === 'pre_commit' ? path === process.env.PRE_COMMIT_PATH && path === prefix + '.pre-commit-config.yaml'
+                : ecosystem === 'docker' ? path === prefix + 'Containerfile' && dockerRule?.paths?.includes(path)
+                : (manifests[ecosystem] || []).some(name => path === prefix + name)));
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number, per_page: 100 });
+            if (!files.length || files.length !== pr.changed_files ||
+                !files.every(file => allowed(file.filename) && (!file.previous_filename || allowed(file.previous_filename)))) return;
+            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number, per_page: 100 });
+            // fetch-metadata classifies the first commit; require it to be the exact head.
+            if (commits.length !== 1 || commits.length !== pr.commits || commits[0].sha !== expected ||
+                !commits.every(commit => commit.author?.login === 'dependabot[bot]' &&
+                  ['web-flow', 'dependabot[bot]'].includes(commit.committer?.login) &&
+                  commit.commit.verification?.verified === true && commit.parents.length === 1)) return;
+            // fetch-metadata can calculate a missing class using a mutable PR
+            // title. Derive absent classes only in the exact-source paths below.
+            const proof = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
+              begin
+                input = JSON.parse(STDIN.read)
+                fragment = input.fetch('message')[/^---\n([\s\S]*?)\n^\.\.\.\n/m, 1]
+                metadata = YAML.safe_load(fragment, permitted_classes: [], permitted_symbols: [], aliases: false)
+                dependencies = metadata.fetch('updated-dependencies')
+                verified = input.fetch('verified')
+                types = %w[version-update:semver-patch version-update:semver-minor version-update:semver-major]
+                valid = dependencies.is_a?(Array) && verified.is_a?(Array) && !dependencies.empty? &&
+                  dependencies.length == verified.length && dependencies.each_with_index.all? do |dependency, index|
+                    expected = verified[index]
+                    dependency.is_a?(Hash) && expected.is_a?(Hash) &&
+                      dependency['dependency-name'] == expected['dependencyName'] &&
+                      (%w[pre_commit shared_sha].include?(input.fetch('ecosystem')) ||
+                        (input.fetch('ecosystem') == 'npm_and_yarn' && !dependency.key?('update-type')) ||
+                        (types.include?(dependency['update-type']) && dependency['update-type'] == expected['updateType'])) &&
+                      (!%w[pip pre_commit docker gradle gradle_wrapper shared_sha].include?(input.fetch('ecosystem')) ||
+                        (dependency['dependency-version'].is_a?(String) && dependency['dependency-version'] == expected['newVersion'])) &&
+                      (!input.fetch('plain_pip') || dependency.fetch('dependency-group', '') == expected['dependencyGroup'])
+                  end
+                print(valid ? JSON.generate(dependencies) : 'false')
+              rescue StandardError
+                print 'false'
+              end
+            `], { input: JSON.stringify({ message: commits[0].commit.message,
+              verified: verifiedDependencies, ecosystem: shared ? 'shared_sha' : wrapperPath ? 'gradle_wrapper' : ecosystem,
+              plain_pip: plainPaths.length > 0 }),
+              encoding: 'utf8', env: { PATH: process.env.PATH }, timeout: 10000, maxBuffer: 1024 * 1024 });
+            if (proof.status !== 0 || proof.stdout === 'false') return;
+            const signedDependencies = JSON.parse(proof.stdout);
+            const numeric = /^(?:v)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+            const pythonRelease = /^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?)?$/;
+            const classify = (before, after, format = numeric) => {
+              const old = format.exec(before), next = format.exec(after);
+              if (!old || !next || old[1] !== next[1]) return '';
+              if (BigInt(next[2]) > BigInt(old[2])) return 'version-update:semver-minor';
+              if (old[2] !== next[2]) return '';
+              const oldPatch = BigInt(old[3] ?? 0), nextPatch = BigInt(next[3] ?? 0);
+              const revisionIncreased = nextPatch === oldPatch && BigInt(next[4] ?? 0) > BigInt(old[4] ?? 0);
+              return nextPatch > oldPatch || revisionIncreased ? 'version-update:semver-patch' : '';
+            };
+            const readExact = async (path, ref, blob) => {
+              const { data } = await github.rest.repos.getContent({ owner, repo, path, ref });
+              if (data.type !== 'file' || data.encoding !== 'base64' || !data.content || (blob && data.sha !== blob)) return null;
+              return Buffer.from(data.content, 'base64').toString('utf8');
+            };
+            const treeAt = async (ref, repository = { owner, repo }) => {
+              const { data: commit } = await github.rest.git.getCommit({ ...repository, commit_sha: ref });
+              if (commit.sha !== ref) return null;
+              const { data } = await github.rest.git.getTree({ ...repository, tree_sha: commit.tree.sha, recursive: '1' });
+              return data?.truncated === false ? new Map(data.tree.map(entry => [entry.path, entry])) : null;
+            };
+            let updateType;
+            const npmNeedsType = ecosystem === 'npm_and_yarn' &&
+              signedDependencies.some(item => !Object.hasOwn(item, 'update-type'));
+            if (npmNeedsType) {
+              const [signed] = signedDependencies, [metadata] = verifiedDependencies, [file] = files;
+              const name = signed['dependency-name'];
+              const version = signed['dependency-version'];
+              const group = Object.hasOwn(signed, 'dependency-group') ? signed['dependency-group'] : '';
+              if (signedDependencies.length !== 1 || files.length !== 1 ||
+                  commits[0].parents[0].sha !== pr.base.sha ||
+                  signed['dependency-type'] !== 'indirect' || metadata.dependencyType !== 'indirect' ||
+                  metadata.packageEcosystem !== ecosystem || metadata.dependencyGroup !== group ||
+                  typeof group !== 'string' || typeof name !== 'string' ||
+                  !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name) ||
+                  typeof version !== 'string' || version !== metadata.newVersion ||
+                  !prefixes.some(prefix => file.filename === prefix + 'package-lock.json') ||
+                  file.status !== 'modified' || file.previous_filename || !/^[a-f0-9]{40}$/.test(file.sha)) return;
+              const [baseTree, headTree] = await Promise.all([treeAt(pr.base.sha), treeAt(expected)]);
+              const manifest = file.filename.replace(/package-lock\.json$/, 'package.json');
+              const oldLock = baseTree?.get(file.filename), newLock = headTree?.get(file.filename);
+              const manifestEntry = baseTree?.get(manifest), headManifest = headTree?.get(manifest);
+              if (oldLock?.mode !== '100644' || newLock?.mode !== '100644' || newLock.sha !== file.sha ||
+                  manifestEntry?.mode !== '100644' || headManifest?.mode !== '100644' ||
+                  manifestEntry.sha !== headManifest.sha) return;
+              const [before, after, packageJson] = await Promise.all([
+                readExact(file.filename, pr.base.sha, oldLock.sha),
+                readExact(file.filename, expected, newLock.sha),
+                readExact(manifest, pr.base.sha, manifestEntry.sha),
+              ]);
+              if (!before || !after || !packageJson) return;
+              try {
+                const lock = JSON.parse(before), proposal = JSON.parse(after), manifest = JSON.parse(packageJson);
+                const serialize = value => JSON.stringify(value, null, 2) + '\n';
+                // Require an unambiguous npm v3 lockfile and an unchanged package graph.
+                if (lock.lockfileVersion !== 3 || serialize(lock) !== before || !lock.packages?.['']) return;
+                const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+                if ([lock.packages[''], manifest].some(root => sections.some(section =>
+                    Object.hasOwn(root[section] ?? {}, name)))) return;
+                const path = `node_modules/${name}`;
+                const old = lock.packages[path], next = proposal.packages?.[path];
+                const tarball = name.split('/').at(-1);
+                const registryRecord = entry => {
+                  if (typeof entry?.version !== 'string' || entry.version.startsWith('v') ||
+                      !numeric.test(entry.version) || entry.link || (entry.name && entry.name !== name) ||
+                      entry.resolved !== `https://registry.npmjs.org/${name}/-/${tarball}-${entry.version}.tgz` ||
+                      typeof entry.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity)) return false;
+                  const digest = Buffer.from(entry.integrity.slice(7), 'base64');
+                  return entry.integrity === 'sha512-' + digest.toString('base64');
+                };
+                if (!registryRecord(old) || !registryRecord(next) || old.integrity === next.integrity ||
+                    next.version !== version) return;
+                const type = classify(old.version, next.version);
+                if (!type) return;
+                Object.assign(old, { version: next.version, resolved: next.resolved, integrity: next.integrity });
+                if (serialize(lock) !== after) return;
+                updateType = type;
+              } catch {
+                return;
+              }
+            }
+            if (ecosystem === 'gradle' && !isWrapper) {
+              if (commits[0].parents[0].sha !== pr.base.sha || files.some(file =>
+                file.status !== 'modified' || file.previous_filename || !/^[a-f0-9]{40}$/.test(file.sha))) return;
+              const before = await treeAt(pr.base.sha), after = await treeAt(expected);
+              if (!before || !after || files.some(file => {
+                const old = before.get(file.filename), next = after.get(file.filename);
+                return old?.mode !== '100644' || next?.mode !== '100644' ||
+                  old.sha === next.sha || next.sha !== file.sha;
+              })) return;
+            }
+            let policyRejection;
+            let sharedClassification;
+            if (shared) {
+              const upstream = { owner: 'SecPal', repo: '.github' };
+              const prefix = 'SecPal/.github/';
+              const digest = /^[a-f0-9]{40}$/;
+              const releaseVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+              // Dependabot metadata may omit the v used in release annotations.
+              const toReleaseTag = version =>
+                typeof version === 'string' && numeric.test(version)
+                  ? 'v' + version.replace(/^v/, '') : null;
+              const matchesPin = (version, tag, sha) => version === sha || toReleaseTag(version) === tag;
+              const workflowPath = /^\.github\/workflows\/[a-z0-9_-]+\.ya?ml$/;
+              const actionPath = /^\.github\/actions\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+$/;
+              const authorityWorkflow = '.github/workflows/reusable-dependabot-auto-merge.yml';
+              const callerAuthority = '.github/workflows/dependabot-auto-merge.yml';
+              const scanner = '.github/actions/trivy-repository-scan';
+              const workflows = '.github/workflows/reusable-';
+              const npmFiles = ['package.json', 'package-lock.json'];
+              // Compare the reviewed execution roots directly. The immutable
+              // verifier tree binds each root to the reviewed implementation.
+              const bound = new Map([
+                [scanner, ['scripts/secpal-trivy-repository-scan.py',
+                  'policies/trivy-repository-scan-v1.json',
+                  'policies/trivy-repository-scan-ignore-v1.yaml',
+                  'policies/trivy-repository-secret-v1.yaml']],
+                [workflows + 'markdown-lint.yml', npmFiles],
+                [workflows + 'ai-instructions.yml', [...npmFiles, 'scripts/validate-ai-instructions.sh']],
+                [workflows + 'dependabot-manifest-coverage.yml', [...npmFiles,
+                  'scripts/secpal-dependabot-manifest-coverage.mjs',
+                  'policies/dependabot-manifest-catalog-v1.json']],
+              ]);
+              const callerOnly = new Set([
+                'actionlint', 'check-conflict-markers', 'license-compatibility', 'node-build',
+                'node-lint', 'node-test', 'php-lint', 'php-stan', 'pr-size', 'prettier', 'reuse',
+              ].map(name => workflows + name + '.yml'));
+              const classes = ['VERIFIED_NO_OP', 'IMPLEMENTATION_CHANGED', 'AUTHORITY_CHANGED', 'UNVERIFIABLE'];
+              const combine = (left, right) => classes[Math.max(classes.indexOf(left), classes.indexOf(right))];
+              const dependencies = new Map();
+              for (const item of verifiedDependencies) {
+                const { dependencyName: name, newVersion, packageEcosystem } = item;
+                const path = name.slice(prefix.length);
+                if (!name.startsWith(prefix) || (!workflowPath.test(path) && !actionPath.test(path)) ||
+                    typeof newVersion !== 'string' || (!digest.test(newVersion) && !toReleaseTag(newVersion)) || packageEcosystem !== 'github_actions' || dependencies.has(name)) return;
+                dependencies.set(name, { ...item, path });
+              }
+              if (commits[0].parents[0].sha !== pr.base.sha || files.some(file =>
+                  file.status !== 'modified' || file.previous_filename || !digest.test(file.sha))) return;
+              const { data: main } = await github.rest.repos.getBranch({ ...upstream, branch: 'main' });
+              if (main.name !== 'main' || main.protected !== true || !digest.test(main.commit?.sha)) return;
+              const { data: callerMain } = repo === upstream.repo && owner === upstream.owner
+                ? { data: main } : await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+              if (callerMain.name !== 'main' || callerMain.protected !== true ||
+                  callerMain.commit?.sha !== pr.base.sha) return;
+              const trees = new Map();
+              const ancestry = new Map();
+              const getTree = async ref => {
+                if (!trees.has(ref)) trees.set(ref, treeAt(ref, upstream));
+                return trees.get(ref);
+              };
+              const isAncestor = async (ancestor, descendant) => {
+                if (ancestor === descendant) return true;
+                const basehead = ancestor + '...' + descendant;
+                if (!ancestry.has(basehead)) {
+                  const { data } = await github.rest.repos.compareCommitsWithBasehead({ ...upstream, basehead, per_page: 1 });
+                  ancestry.set(basehead, data?.status === 'ahead' && data.merge_base_commit?.sha === ancestor);
+                }
+                return ancestry.get(basehead);
+              };
+              const verifier = process.env.VERIFIER_REVISION;
+              if (!digest.test(verifier) || !await isAncestor(verifier, main.commit.sha)) return;
+              const reviewed = await getTree(verifier);
+              if (!reviewed) return;
+              const verifiedReleases = new Map();
+              const verifyRelease = async (tag, expectedSha) => {
+                const cached = verifiedReleases.get(tag);
+                if (cached) return !expectedSha || cached === expectedSha ? cached : null;
+                try {
+                  const { data: release } = await github.rest.repos.getReleaseByTag({ ...upstream, tag });
+                  const sha = release.target_commitish;
+                  if (release.tag_name !== tag || typeof sha !== 'string' || !digest.test(sha) ||
+                      (expectedSha && sha !== expectedSha) || release.immutable !== true ||
+                      release.draft !== false || release.prerelease !== false) return null;
+                  const { data: ref } = await github.rest.git.getRef({ ...upstream, ref: 'tags/' + tag });
+                  if (ref.object?.type !== 'commit' || ref.object.sha !== sha) return null;
+                  const repoName = upstream.owner + '/' + upstream.repo;
+                  const result = require('node:child_process').execFileSync('gh',
+                    ['release', 'verify', tag, '--repo', repoName, '--format', 'json'],
+                    { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
+                  const statement = JSON.parse(result).verificationResult?.statement;
+                  const subject = statement?.subject?.filter(subject => subject.uri === 'pkg:github/' + repoName + '@' + tag);
+                  if (statement?.predicateType !== 'https://in-toto.io/attestation/release/v0.2' ||
+                      statement.predicate?.repository !== repoName || statement.predicate.tag !== tag ||
+                      statement.predicate.databaseId !== String(release.id) ||
+                      subject?.length !== 1 || subject[0].digest?.sha1 !== sha) return null;
+                  verifiedReleases.set(tag, sha);
+                  return sha;
+                } catch {
+                  return null;
+                }
+              };
+              const same = (left, right) => left?.mode === right?.mode && left?.sha === right?.sha;
+              const regular = entry => ['100644', '100755'].includes(entry?.mode) && digest.test(entry.sha);
+              const inspect = async sha => {
+                const { data } = await github.rest.git.getBlob({ ...upstream, file_sha: sha });
+                if (data.sha !== sha || data.encoding !== 'base64' || !data.content) return null;
+                const content = Buffer.from(data.content, 'base64');
+                const parsed = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
+                  begin
+                    doc = YAML.safe_load(STDIN.read, permitted_classes: [], permitted_symbols: [], aliases: false)
+                    authority = []
+                    read_only = false
+                    uses = if doc.key?('runs')
+                      raise unless doc.fetch('runs').fetch('using') == 'composite'
+                      doc.fetch('runs').fetch('steps').filter_map { |step| step['uses'] }
+                    else
+                      call = (doc['on'] || doc[true])&.fetch('workflow_call', nil)
+                      authority << doc['permissions'] << call
+                      read_permissions = ->(value) { value == 'read-all' || value.is_a?(Hash) && value.values.all? { |v| %w[read none].include?(v) } }
+                      jobs = doc.fetch('jobs').values
+                      read_only = read_permissions.call(doc['permissions']) && jobs.all? do |job|
+                        !job['secrets'] && !job['environment'] && (!job.key?('permissions') || read_permissions.call(job['permissions']))
+                      end
+                      jobs.flat_map do |job|
+                        authority << job.values_at('permissions', 'secrets', 'environment')
+                        [job['uses'], *job.fetch('steps', []).filter_map { |step| step['uses'] }].compact
+                      end
+                    end
+                    raise unless uses.all? { |use| use.is_a?(String) }
+                    print JSON.generate({ uses: uses, authority: authority, readOnly: read_only })
+                  rescue StandardError
+                    exit 1
+                  end
+                `], { input: content, encoding: 'utf8', env: { PATH: process.env.PATH },
+                  timeout: 10000, maxBuffer: 1024 * 1024 });
+                if (parsed.status !== 0) return null;
+                return {
+                  ...JSON.parse(parsed.stdout),
+                  credentials: /\bsecrets\s*[.\[]|ACTIONS_ID_TOKEN_REQUEST|create-github-app-token/i.test(content.toString('utf8')),
+                };
+              };
+              const compareClosure = async (path, revisions, qualified, parents = new Set()) => {
+                if (path === authorityWorkflow || path === workflows + 'vulnerability-reevaluation.yml') {
+                  return 'AUTHORITY_CHANGED';
+                }
+                if (parents.has(path)) return 'UNVERIFIABLE';
+                const inputPaths = bound.get(path);
+                if (!inputPaths && !callerOnly.has(path)) return 'UNVERIFIABLE';
+                const action = actionPath.test(path);
+                const implementation = action ? path + '/action.yml' : path;
+                const required = [implementation, ...(inputPaths || [])];
+                const all = new Set(required);
+                if (inputPaths?.includes('package-lock.json')) {
+                  all.add('.npmrc');
+                  all.add('npm-shrinkwrap.json');
+                }
+                if (action) {
+                  for (const tree of [reviewed, ...revisions]) {
+                    for (const name of tree.keys()) {
+                      if (name.startsWith(path + '/')) all.add(name);
+                    }
+                  }
+                  if (all.has(path + '/action.yaml')) return 'UNVERIFIABLE';
+                }
+                for (const tree of revisions) {
+                  if (!required.every(name => regular(tree.get(name))) ||
+                      [...all].some(name => tree.has(name) && !regular(tree.get(name)))) return 'UNVERIFIABLE';
+                }
+                const changed = [...all].filter(name =>
+                  revisions.some(tree => !same(revisions[0].get(name), tree.get(name))));
+                if (changed.some(name => name.startsWith('policies/')) ||
+                    (changed.length && (path === scanner || path === workflows + 'dependabot-manifest-coverage.yml'))) {
+                  return 'AUTHORITY_CHANGED';
+                }
+                if (!changed.length && !qualified && [...all].some(name => !same(reviewed.get(name), revisions[0].get(name)))) {
+                  return 'UNVERIFIABLE';
+                }
+                const components = await Promise.all([...new Set(revisions.map(tree => tree.get(implementation).sha))].map(inspect));
+                if (components.some(component => !component)) return 'UNVERIFIABLE';
+                const authority = JSON.stringify(components[0].authority);
+                if (changed.length && components.some(component => component.credentials ||
+                    (qualified && !component.readOnly) || JSON.stringify(component.authority) !== authority)) {
+                  return 'AUTHORITY_CHANGED';
+                }
+                let result = changed.length ? 'IMPLEMENTATION_CHANGED' : 'VERIFIED_NO_OP';
+                for (const use of new Set(components.flatMap(component => component.uses))) {
+                  const sameRevision = use.startsWith('$/') ||
+                    (use.startsWith('./') && workflowPath.test(use.slice(2)));
+                  if (sameRevision) {
+                    result = combine(result, await compareClosure(use.slice(2), revisions, qualified, new Set([...parents, path])));
+                  } else if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*@[a-f0-9]{40}$/i.test(use) &&
+                             !/^docker:\/\/[^\s]+@sha256:[a-f0-9]{64}$/.test(use)) {
+                    return 'UNVERIFIABLE';
+                  }
+                }
+                // An unchanged privileged parent must also be independently reviewed
+                // when a nested workflow changes its executed implementation.
+                if (qualified && result === 'IMPLEMENTATION_CHANGED' &&
+                    components.some(component => component.credentials || !component.readOnly)) return 'AUTHORITY_CHANGED';
+                return result;
+              };
+              const beforeTree = await treeAt(pr.base.sha), afterTree = await treeAt(expected);
+              if (!beforeTree || !afterTree) return;
+              const seen = new Map();
+              const validated = new Set();
+              let result = 'VERIFIED_NO_OP';
+              const useLine = /^([ \t]*(?:-[ \t]+)?uses:[ \t]+)(\S+)(?:([ \t]+# )(.*?))?([ \t]*)$/;
+              let releaseUpdate;
+              for (const file of files) {
+                const oldEntry = beforeTree.get(file.filename), nextEntry = afterTree.get(file.filename);
+                if (oldEntry?.mode !== '100644' || nextEntry?.mode !== '100644' || nextEntry.sha !== file.sha) return;
+                const old = await readExact(file.filename, pr.base.sha, oldEntry.sha);
+                const next = await readExact(file.filename, expected, file.sha);
+                if (!old || !next || old === next) return;
+                // Parse only candidate uses nodes. Preserve all other caller bytes.
+                const parsed = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
+                  begin
+                    mapping = ->(node) do
+                      raise unless node.is_a?(Psych::Nodes::Mapping)
+                      pairs = node.children.each_slice(2).map do |key, value|
+                        raise unless key.is_a?(Psych::Nodes::Scalar)
+                        [key.value, value]
+                      end
+                      raise unless pairs.map(&:first).uniq.length == pairs.length
+                      pairs.to_h
+                    end
+                    documents = YAML.parse_stream(STDIN.read).children
+                    raise unless documents.length == 1
+                    jobs = mapping.call(documents.first.root).fetch('jobs')
+                    uses = mapping.call(jobs).values.flat_map do |job|
+                      values = mapping.call(job)
+                      steps = values['steps']
+                      raise if steps && !steps.is_a?(Psych::Nodes::Sequence)
+                      [values['uses'], *Array(steps&.children).map { |step| mapping.call(step)['uses'] }].compact
+                    end
+                    raise unless uses.all? { |node| node.is_a?(Psych::Nodes::Scalar) }
+                    print JSON.generate(uses.map { |node| [node.start_line, node.value] })
+                  rescue StandardError
+                    exit 1
+                  end
+                `], { input: old, encoding: 'utf8', env: { PATH: process.env.PATH },
+                  timeout: 10000, maxBuffer: 1024 * 1024 });
+                if (parsed.status !== 0) return;
+                const lines = old.split('\n'), nextLines = next.split('\n');
+                for (const [index, value] of JSON.parse(parsed.stdout)) {
+                  const [name, oldRef] = value.split('@');
+                  const item = dependencies.get(name);
+                  if (!item) continue;
+                  const before = useLine.exec(lines[index]);
+                  const after = useLine.exec(nextLines[index]);
+                  const proposedUse = after?.[2];
+                  const newRef = proposedUse?.split('@')[1];
+                  const prior = seen.get(name);
+                  if (!digest.test(oldRef) || !digest.test(newRef) ||
+                      value !== name + '@' + oldRef || proposedUse !== name + '@' + newRef ||
+                      before?.[2] !== value || (prior && prior.ref !== newRef)) return;
+                  seen.set(name, { ref: newRef, changed: prior?.changed || oldRef !== newRef });
+                  if (oldRef === newRef) continue;
+                  const oldTag = before[4], newTag = after[4];
+                  const qualified = releaseVersion.test(oldTag) || releaseVersion.test(newTag);
+                  if (qualified) {
+                    if (dependencies.size !== 1 || !releaseVersion.test(oldTag) || !releaseVersion.test(newTag) ||
+                        (item.prevVersion && !matchesPin(item.prevVersion, oldTag, oldRef))) return;
+                    releaseUpdate = classify(oldTag, newTag);
+                    if (!releaseUpdate || !await verifyRelease(oldTag, oldRef) || !await verifyRelease(newTag, newRef)) return;
+                    if (!matchesPin(item.newVersion, newTag, newRef)) {
+                      // A native refresh can leave a signed version from an intermediate release.
+                      const metadataTag = toReleaseTag(item.newVersion);
+                      if (!metadataTag || !classify(oldTag, metadataTag) || !classify(metadataTag, newTag)) return;
+                      const metadataRef = await verifyRelease(metadataTag);
+                      if (!metadataRef || metadataRef === oldRef || metadataRef === newRef ||
+                          !await isAncestor(oldRef, metadataRef) || !await isAncestor(metadataRef, newRef)) return;
+                    }
+                    lines[index] = before[1] + proposedUse + before[3] + newTag + before[5];
+                  } else {
+                    if (!digest.test(item.newVersion) || oldRef === item.newVersion ||
+                        (item.prevVersion && item.prevVersion !== oldRef)) return;
+                    lines[index] = lines[index].replace(value, proposedUse);
+                  }
+                  const identity = value + '...' + newRef;
+                  if (!validated.has(identity)) {
+                    const proposed = qualified ? newRef : item.newVersion;
+                    if (!await isAncestor(oldRef, proposed) || !await isAncestor(proposed, newRef) ||
+                        !await isAncestor(newRef, main.commit.sha)) return;
+                    const revisions = await Promise.all([...new Set([oldRef, proposed, newRef])].map(getTree));
+                    if (revisions.some(tree => !tree)) return;
+                    result = combine(result, await compareClosure(item.path, revisions, qualified));
+                    validated.add(identity);
+                  }
+                }
+                if (lines.join('\n') !== next ||
+                    (releaseUpdate && workflowPaths.length && !workflowPaths.includes(file.filename))) return;
+                if (file.filename === callerAuthority) result = combine(result, 'AUTHORITY_CHANGED');
+              }
+              if (seen.size !== dependencies.size || [...seen.values()].some(use => !use.changed)) return;
+              sharedClassification = result;
+              if (result === 'IMPLEMENTATION_CHANGED') updateType = releaseUpdate;
+              if (result === 'VERIFIED_NO_OP') updateType = releaseUpdate || 'shared-sha-no-op';
+            }
+            if (wrapperPath || ['pre_commit', 'docker'].includes(ecosystem)) {
+              if (commits[0].parents[0].sha !== pr.base.sha || files.length !== signedDependencies.length ||
+                  files.some(file => file.status !== 'modified' || file.previous_filename || !/^[a-f0-9]{40}$/.test(file.sha)) ||
+                  verifiedDependencies.some(dep => dep.packageEcosystem !== ecosystem)) return;
+              const beforeTree = await treeAt(pr.base.sha), afterTree = await treeAt(expected);
+              if (!beforeTree || !afterTree) return;
+              const edits = [];
+              for (const file of files) {
+                const oldEntry = beforeTree.get(file.filename), newEntry = afterTree.get(file.filename);
+                if (oldEntry?.mode !== '100644' || newEntry?.mode !== '100644' || newEntry.sha !== file.sha) return;
+                const old = await readExact(file.filename, pr.base.sha, oldEntry.sha);
+                const next = await readExact(file.filename, expected, file.sha);
+                if (!old || !next) return;
+                const before = old.split('\n'), after = next.split('\n');
+                if (before.length !== after.length) return;
+                const changed = before.flatMap((line, index) => line === after[index] ? [] : [index]);
+                if (changed.length !== (wrapperPath ? 2 : 1)) return;
+                const [index] = changed;
+                edits.push({ before: before[index], after: after[index], file: old, index, next });
+              }
+              if (wrapperPath) {
+                const [dependency] = verifiedDependencies;
+                if (files.length !== 1 || dependency.dependencyName !== 'gradle-wrapper' ||
+                    dependency.dependencyGroup !== '') return;
+                const { file, next } = edits[0];
+                const before = file.split('\n');
+                const properties = new Map();
+                for (const [index, line] of before.entries()) {
+                  if (line === '' || /^#[ -~]*[^\\]$/.test(line)) continue;
+                  const property = /^(distributionBase|distributionPath|distributionUrl|distributionSha256Sum|networkTimeout|validateDistributionUrl|zipStoreBase|zipStorePath|retries|retryBackOffMs)=([!-~]+)$/.exec(line);
+                  if (!property || properties.has(property[1]) || property[2].endsWith('\\')) return;
+                  properties.set(property[1], { value: property[2], index });
+                }
+                const url = properties.get('distributionUrl'), checksum = properties.get('distributionSha256Sum');
+                const distribution = /^https\\:\/\/services\.gradle\.org\/distributions\/gradle-(\d+\.\d+\.\d+)-(bin|all)\.zip$/.exec(url?.value);
+                if (!distribution || !checksum || !numeric.test(dependency.newVersion) ||
+                    dependency.newVersion.startsWith('v')) return;
+                const [, previous, archiveType] = distribution;
+                updateType = classify(previous, dependency.newVersion);
+                if (updateType !== 'version-update:semver-patch' || dependency.updateType !== updateType) return;
+                const archive = version => `gradle-${version}-${archiveType}.zip`;
+                const officialChecksum = async version => {
+                  const response = await fetch(`https://downloads.gradle.org/distributions/${archive(version)}.sha256`, {
+                    redirect: 'error', signal: AbortSignal.timeout(10000),
+                  });
+                  if (!response.ok) return null;
+                  return /^([a-f0-9]{64})[\r\n]*$/.exec(await response.text())?.[1];
+                };
+                let oldHash, newHash;
+                try {
+                  [oldHash, newHash] = await Promise.all([
+                    officialChecksum(previous), officialChecksum(dependency.newVersion),
+                  ]);
+                } catch {
+                  return;
+                }
+                if (!oldHash || !newHash || oldHash !== checksum.value || oldHash === newHash) return;
+                before[url.index] = `distributionUrl=https\\://services.gradle.org/distributions/${archive(dependency.newVersion)}`;
+                before[checksum.index] = `distributionSha256Sum=${newHash}`;
+                if (before.join('\n') !== next) return;
+              } else if (ecosystem === 'pre_commit') {
+                const [dependency] = verifiedDependencies;
+                const upstream = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)$/.exec(dependency.dependencyName);
+                if (files.length !== 1 || dependency.dependencyGroup !== '' || !upstream) return;
+                const { before, after, file, index } = edits[0];
+                const rev = /^( +)rev: ([A-Za-z0-9.-]+)(?: +# (v?[0-9.]+))?$/;
+                const old = rev.exec(before), next = rev.exec(after);
+                if (!old || !next || old[1] !== next[1]) return;
+                // Bind the only modified physical line to the actual repo/rev YAML node.
+                const hook = require('node:child_process').spawnSync('ruby', ['-rjson', '-ryaml', '-e', String.raw`
+                  begin
+                    input = JSON.parse(STDIN.read)
+                    yaml = input.fetch('file')
+                    YAML.safe_load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false)
+                    pairs = ->(node) { node.children.each_slice(2).map { |k, v| [k.value, v] } }
+                    repos = pairs.call(YAML.parse(yaml).root).select { |key, _| key == 'repos' }
+                    raise unless repos.length == 1 && repos.first.last.is_a?(Psych::Nodes::Sequence)
+                    matches = repos.first.last.children.map { |node| pairs.call(node) }.select do |entry|
+                      entry.any? { |key, value| key == 'repo' && value.value == input.fetch('repo') }
+                    end
+                    raise unless matches.length == 1
+                    members = matches.first
+                    raise unless members.map(&:first).uniq.length == members.length
+                    ref = members.to_h.fetch('rev')
+                    raise unless ref.start_line == input.fetch('index') && ref.value == input.fetch('ref')
+                  rescue StandardError
+                    exit 1
+                  end
+                `], { input: JSON.stringify({ file, index, repo: dependency.dependencyName, ref: old[2] }),
+                  env: { PATH: process.env.PATH }, timeout: 10000 });
+                if (hook.status !== 0) return;
+                const digest = /^[a-f0-9]{40}$/;
+                const oldTag = digest.test(old[2]) ? old[3] : old[2];
+                const newTag = digest.test(next[2]) ? next[3] : next[2];
+                if (!oldTag || !newTag || newTag.replace(/^v/, '') !== dependency.newVersion.replace(/^v/, '') ||
+                    digest.test(old[2]) !== digest.test(next[2])) return;
+                updateType = classify(oldTag, newTag);
+                if (!updateType || (signedDependencies[0]['update-type'] && signedDependencies[0]['update-type'] !== updateType)) return;
+                const [, upstreamOwner, upstreamRepo] = upstream;
+                const resolveTag = async (tag) => {
+                  const params = { owner: upstreamOwner, repo: upstreamRepo };
+                  let object = (await github.rest.git.getRef({ ...params, ref: 'tags/'+tag })).data.object;
+                  if (object?.type === 'tag' && digest.test(object.sha)) {
+                    const annotation = (await github.rest.git.getTag({ ...params, tag_sha: object.sha })).data;
+                    if (annotation?.tag !== tag) return;
+                    object = annotation.object;
+                  }
+                  if (object?.type === 'commit' && digest.test(object.sha)) return object.sha;
+                };
+                const oldCommit = await resolveTag(oldTag), newCommit = await resolveTag(newTag);
+                if (!oldCommit || !newCommit || oldCommit === newCommit ||
+                    (digest.test(old[2]) && (old[2] !== oldCommit || next[2] !== newCommit))) return;
+              } else {
+                if (!dockerRule || !Array.isArray(dockerRule.paths) ||
+                    JSON.stringify(files.map(f => f.filename).sort()) !== JSON.stringify([...dockerRule.paths].sort()) ||
+                    !/^\d+(?:\.\d+){0,2}$/.test(dockerRule.line) || !/^(?:-[a-z0-9.-]+)?$/.test(dockerRule.suffix)) return;
+                const [first] = edits;
+                if (edits.some(edit => edit.before !== first.before || edit.after !== first.after)) return;
+                const from = /^FROM docker\.io\/([a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+):([A-Za-z0-9_.-]+)@(sha256:[a-f0-9]{64})(?: AS ([A-Za-z0-9_-]+))?$/;
+                const old = from.exec(first.before), next = from.exec(first.after);
+                if (!old || !next || old[1] !== dockerRule.image || next[1] !== old[1] ||
+                    old[3] === next[3] || old[4] !== next[4] ||
+                    (dockerRule.digestRefreshOnly === true && old[2] !== next[2])) return;
+                const suffix = dockerRule.suffix;
+                const version = tag => tag.endsWith(suffix) ? tag.slice(0, tag.length-suffix.length) : '';
+                const oldVersion = version(old[2]), newVersion = version(next[2]);
+                const inLine = v => numeric.test(v) && !v.startsWith('v') &&
+                  (v === dockerRule.line || v.startsWith(dockerRule.line+'.'));
+                const group = verifiedDependencies[0].dependencyGroup;
+                if (!inLine(oldVersion) || typeof group !== 'string' || Boolean(group) !== (files.length > 1) ||
+                    verifiedDependencies.some(dep => dep.dependencyName !== old[1] || dep.newVersion !== next[2] ||
+                      dep.dependencyGroup !== group)) return;
+                if (!inLine(newVersion)) {
+                  if (dockerRule.enforceLine !== true) return;
+                  const release = /^(\d+\.\d+\.\d+)([._-]?[a-z][a-z0-9._-]*)?$/i.exec(newVersion);
+                  const reason = !release || !numeric.test(release[1]) ? 'an invalid runtime tag'
+                    : release[2] ? (inLine(release[1]) ? 'a prerelease' : 'a prerelease outside the supported release line')
+                    : 'a version outside the supported release line';
+                  policyRejection = `Docker image ${next[1]}:${next[2]} uses ${reason}. Expected stable ${dockerRule.line} with suffix ${suffix || '(none)'}.`;
+                } else {
+                  updateType = old[2] === next[2] &&
+                    (dockerRule.digestRefresh === true || dockerRule.digestRefreshOnly === true)
+                    ? 'digest-refresh' : classify(oldVersion, newVersion);
+                  const signedType = updateType === 'digest-refresh' ? 'version-update:semver-patch' : updateType;
+                  if (!updateType || verifiedDependencies.some(dep => dep.updateType !== signedType)) return;
+                }
+              }
+            }
+            if (ecosystem === 'pip' && plainPaths.length) {
+              const [file] = files;
+              const [dependency] = verifiedDependencies;
+              if (typeof dependency.dependencyName !== 'string') return;
+              const normalize = name => name.toLowerCase().replace(/[-_.]+/g, '-');
+              const name = normalize(dependency.dependencyName);
+              const group = dependency.dependencyGroup;
+              const count = verifiedDependencies.length;
+              // Dependencies inherited by several directories can recur in the
+              // signed metadata under the native `pip` group. The tree must
+              // still contain exactly one verified canonical pin change.
+              const grouped = pipGroups.some(configured =>
+                group === configured.name || group === `${configured.name}/${name}`) ||
+                (group === 'pip' && pipGroups.length === 1 && pipGroups[0].multipleDirectories && count > 1);
+              if (files.length !== 1 || file.status !== 'modified' || file.previous_filename ||
+                  !/^[a-f0-9]{40}$/.test(file.sha) || commits[0].parents[0].sha !== pr.base.sha ||
+                  (group !== '' && !grouped) || (count > 1 && (!grouped || count > plainPaths.length)) ||
+                  verifiedDependencies.some(item => item.packageEcosystem !== 'pip' || item.dependencyGroup !== group ||
+                    item.dependencyName !== dependency.dependencyName || item.newVersion !== dependency.newVersion ||
+                    item.prevVersion !== dependency.prevVersion || item.updateType !== dependency.updateType)) return;
+              const beforeTree = await treeAt(pr.base.sha), afterTree = await treeAt(expected);
+              if (!beforeTree || !afterTree) return;
+              const { dirname, join } = require('node:path').posix;
+              const pins = new Map(), includes = new Map();
+              const pin = /^([A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)==([0-9.]+)(; python_version < "[1-9]\d*\.(?:0|[1-9]\d*)")?$/;
+              for (const path of plainPaths) {
+                const previous = beforeTree.get(path), next = afterTree.get(path);
+                const changed = path === file.filename;
+                if (previous?.mode !== '100644' || next?.mode !== '100644' ||
+                    next.sha !== (changed ? file.sha : previous.sha)) return;
+                const content = await readExact(path, pr.base.sha, previous.sha);
+                if (!content || /[^\x09\x0a\x20-\x7e]/.test(content) ||
+                    /^[ \t]*#.*(?:coding[:=]|\\[ \t]*$)/m.test(content)) return;
+                const lines = content.split('\n');
+                for (const [index, line] of lines.entries()) {
+                  if (!line.trim() || line.trimStart().startsWith('#')) continue;
+                  const include = /^-r \.\.\/([a-z][a-z0-9-]*)\/requirements\.txt$/.exec(line);
+                  if (include) {
+                    const target = join(dirname(path), '..', include[1], 'requirements.txt');
+                    if (includes.has(path) || !plainPaths.includes(target)) return;
+                    includes.set(path, target);
+                    continue;
+                  }
+                  const entry = pin.exec(line);
+                  if (!entry || !pythonRelease.test(entry[2]) || pins.has(normalize(entry[1]))) return;
+                  pins.set(normalize(entry[1]), { path, lines, index, entry });
+                }
+              }
+              for (const path of plainPaths) {
+                const visited = new Set();
+                for (let current = path; current; current = includes.get(current)) {
+                  if (visited.has(current)) return;
+                  visited.add(current);
+                }
+              }
+              const target = pins.get(name);
+              if (target?.path !== file.filename) return;
+              const [, spelling, version, marker = ''] = target.entry;
+              if ((count > 1 || dependency.prevVersion) && dependency.prevVersion !== version) return;
+              updateType = classify(version, dependency.newVersion, pythonRelease);
+              if (!updateType || updateType !== dependency.updateType) return;
+              target.lines[target.index] = `${spelling}==${dependency.newVersion}${marker}`;
+              if (await readExact(file.filename, expected, file.sha) !== target.lines.join('\n')) return;
+            } else if (ecosystem === 'pip') {
+              const [file] = files;
+              const [dependency] = verifiedDependencies;
+              if (files.length !== 1 || file.status !== 'modified' || file.previous_filename ||
+                  !/^[a-f0-9]{40}$/.test(file.sha) || commits[0].parents[0].sha !== pr.base.sha ||
+                  verifiedDependencies.length !== 1 || dependency.packageEcosystem !== 'pip' ||
+                  dependency.dependencyGroup !== '') return;
+              const normalizeName = name => name.toLowerCase().replace(/[-_.]+/g, '-');
+              // Read the approved file from the exact base and signed head.
+              // Accept only exact numeric pins and SHA-256 hashes, with no pip directives.
+              const readLock = async (ref, expectedBlob) => {
+                const content = (await readExact(pipPath, ref, expectedBlob))?.replace(/\r\n/g, '\n');
+                // Limit the lock format to unambiguous pip line and encoding rules.
+                if (!content || /[^\x09\x0a\x20-\x7e]/.test(content) || /^[ \t]*#.*(?:coding[:=]|\\[ \t]*$)/m.test(content)) return null;
+                const lock = new Map();
+                for (const line of content.replace(/\\\n/g, '').split('\n')) {
+                  if (!line.trim() || line.trimStart().startsWith('#')) continue;
+                  const entry = /^([A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)==((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))((?:[ \t]+--hash=sha256:[a-f0-9]{64})+)$/.exec(line.trim());
+                  if (!entry) return null;
+                  const [, spelling, version, hashes] = entry;
+                  const name = normalizeName(spelling);
+                  if (lock.has(name)) return null;
+                  lock.set(name, { version, hashes: hashes.trim().split(/[ \t]+/).sort().join(' ') });
+                }
+                return lock;
+              };
+              const before = await readLock(pr.base.sha);
+              const after = await readLock(expected, file.sha);
+              if (!before || !after || before.size !== after.size) return;
+              const updatedName = normalizeName(dependency.dependencyName);
+              for (const [name, previous] of before) {
+                const next = after.get(name);
+                if (!next || (name !== updatedName &&
+                    (previous.version !== next.version || previous.hashes !== next.hashes))) return;
+              }
+              if (!before.has(updatedName) || after.get(updatedName).version !== dependency.newVersion) return;
+              const type = classify(before.get(updatedName).version, after.get(updatedName).version);
+              if (!type || dependency.updateType !== type) return;
+            }
+            const after = await read();
+            if (after.head.sha !== expected || after.base.sha !== pr.base.sha || after.state !== 'open') return;
+            if (updateType || policyRejection || shared || ecosystem === 'gradle') {
+              const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+              if (ref.object?.type !== 'commit' || ref.object.sha !== pr.base.sha) return;
+            }
+            if (shared) {
+              core.setOutput('shared-classification', sharedClassification);
+              if (!updateType) return;
+            }
+            if (policyRejection) {
+              core.setOutput('policy-rejection', policyRejection);
+              return;
+            }
+            if (updateType) core.setOutput('update-type', updateType);
+            if (npmNeedsType) {
+              core.setOutput('updated-dependencies', JSON.stringify([{
+                dependencyGroup: verifiedDependencies[0].dependencyGroup,
+                packageEcosystem: ecosystem,
+                updateType,
+              }]));
+            }
+            core.setOutput('base', pr.base.sha);
+            core.setOutput('workflow-write', files.some(file =>
+              file.filename.startsWith('.github/workflows/') ||
+              file.previous_filename?.startsWith('.github/workflows/')) ? 'true' : 'false');
+            core.setOutput('verified', 'true');
+
       - name: Check PR metadata
         id: check
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SOURCE_VERIFIED: ${{ steps.source.outputs.verified }}
+          SHARED_CLASSIFICATION: ${{ steps.source.outputs.shared-classification }}
+          PR_LABELS: ${{ steps.source.outputs.labels }}
           PHASE: ${{ inputs.phase }}
           METADATA_STEP_OUTCOME: ${{ steps.metadata.outcome }}
           DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           DEPENDENCY_GROUP: ${{ steps.metadata.outputs.dependency-group }}
           MAINTAINER_CHANGES: ${{ steps.metadata.outputs.maintainer-changes }}
-          UPDATE_TYPE_RAW: ${{ steps.metadata.outputs.update-type }}
-          UPDATED_DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          UPDATE_TYPE_RAW: ${{ steps.source.outputs.update-type || steps.metadata.outputs.update-type }}
+          SOURCE_UPDATE_TYPE: ${{ steps.source.outputs.update-type }}
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.source.outputs.updated-dependencies || steps.metadata.outputs.updated-dependencies-json }}
           PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
           PREVIOUS_VERSION: ${{ steps.metadata.outputs.previous-version }}
           NEW_VERSION: ${{ steps.metadata.outputs.new-version }}
         run: |
-          fallback_from_pr_title() {
-            local version_range_pattern old_major old_minor old_patch new_major new_minor new_patch
-
-            version_range_pattern='from[[:space:]]+([0-9]+)(\.([0-9]+))?'
-            version_range_pattern+='(\.([0-9]+))?[[:space:]]+to[[:space:]]+'
-            version_range_pattern+='([0-9]+)(\.([0-9]+))?(\.([0-9]+))?'
-
-            if [[ ! "${PR_TITLE}" =~ ${version_range_pattern} ]]; then
-              return 1
-            fi
-
-            old_major="${BASH_REMATCH[1]}"
-            old_minor="${BASH_REMATCH[3]:-0}"
-            old_patch="${BASH_REMATCH[5]:-0}"
-            new_major="${BASH_REMATCH[6]}"
-            new_minor="${BASH_REMATCH[8]:-0}"
-            new_patch="${BASH_REMATCH[10]:-0}"
-
-            if [[ "${new_major}" != "${old_major}" ]]; then
-              echo "update-type=major" >> "${GITHUB_OUTPUT}"
-              echo "❌ Not eligible: MAJOR semver update requires manual review (Phase ${PHASE})"
-            elif [[ "${new_minor}" != "${old_minor}" ]]; then
-              echo "update-type=minor" >> "${GITHUB_OUTPUT}"
-              if [[ "${PHASE}" == "2" || "${PHASE}" == "3" ]]; then
-                echo "should-auto-merge=true" >> "${GITHUB_OUTPUT}"
-                echo "✅ Eligible for auto-merge (Phase ${PHASE}): MINOR semver update via title fallback"
-              else
-                echo "❌ Not eligible: MINOR semver update requires manual review (Phase ${PHASE})"
-              fi
-            elif [[ "${new_patch}" != "${old_patch}" ]]; then
-              echo "update-type=patch" >> "${GITHUB_OUTPUT}"
-              echo "should-auto-merge=true" >> "${GITHUB_OUTPUT}"
-              echo "✅ Eligible for auto-merge (Phase ${PHASE}): PATCH semver update via title fallback"
-            else
-              return 1
-            fi
-
-            return 0
-          }
-
           is_grouped_update() {
             [[ -n "${DEPENDENCY_GROUP}" || "${DEPENDENCY_NAMES}" == *,* ]]
           }
@@ -130,7 +992,8 @@ jobs:
                 github-actions-major:github_actions:version-update:semver-major)
                 ;;
               *)
-                return 1
+                [[ "${PACKAGE_ECOSYSTEM}" != "github_actions" &&
+                  "${DEPENDENCY_GROUP}" != github-actions-* ]] || return 1
                 ;;
             esac
 
@@ -166,9 +1029,9 @@ jobs:
           echo "New version: ${NEW_VERSION}"
 
           # Check if PR has 'dependencies' label (required for Dependabot PRs)
-          if ! echo "${PR_LABELS}" | grep -q "dependencies"; then
+          if ! jq -e 'type == "array" and index("dependencies") != null' <<<"${PR_LABELS}" >/dev/null; then
             echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
-            echo "update-type=not-dependabot" >> "${GITHUB_OUTPUT}"
+            echo "update-type=missing-dependencies-label" >> "${GITHUB_OUTPUT}"
             echo "❌ Not eligible: Missing dependencies label"
             exit 0
           fi
@@ -180,7 +1043,18 @@ jobs:
             exit 0
           fi
 
-          if [[ "${MAINTAINER_CHANGES}" == "true" ]]; then
+          if [[ "${SOURCE_VERIFIED}" != "true" ]]; then
+            echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
+            echo "update-type=unverified-source" >> "${GITHUB_OUTPUT}"
+            if [[ -n "${SHARED_CLASSIFICATION:-}" ]]; then
+              echo "Not eligible under shared component policy: ${SHARED_CLASSIFICATION}"
+            else
+              echo "Not eligible: source identity or changed paths could not be verified"
+            fi
+            exit 0
+          fi
+
+          if [[ "${MAINTAINER_CHANGES}" != "false" ]]; then
             echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
             echo "update-type=maintainer-changes" >> "${GITHUB_OUTPUT}"
             echo "❌ Not eligible: Dependabot PR includes maintainer changes"
@@ -190,7 +1064,9 @@ jobs:
           # fetch-metadata reports only the highest aggregate update type.
           # Verify every JSON member against the reviewed group/type contract;
           # unknown, unversioned, mixed, or mismatched groups fail closed.
-          if is_grouped_update && ! is_reviewed_semver_group; then
+          if [[ "${PACKAGE_ECOSYSTEM}" != docker && "${SOURCE_UPDATE_TYPE:-}" != shared-sha-no-op ]] &&
+            [[ "${PACKAGE_ECOSYSTEM}" != pip || -z "${SOURCE_UPDATE_TYPE:-}" ]] &&
+            is_grouped_update && ! is_reviewed_semver_group; then
             echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
             echo "update-type=grouped-update" >> "${GITHUB_OUTPUT}"
             echo "❌ Not eligible: Dependabot group is not a reviewed homogeneous semver group"
@@ -198,6 +1074,23 @@ jobs:
           fi
 
           case "${UPDATE_TYPE_RAW}" in
+            shared-sha-no-op)
+              echo "update-type=shared-sha-no-op" >> "${GITHUB_OUTPUT}"
+              if [[ "${PACKAGE_ECOSYSTEM}" == github_actions && "${SOURCE_UPDATE_TYPE:-}" == shared-sha-no-op &&
+                ( "${PHASE}" == 1 || "${PHASE}" == 2 || "${PHASE}" == 3 ) ]]; then
+                echo "should-auto-merge=true" >> "${GITHUB_OUTPUT}"
+              else
+                echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
+              fi
+              ;;
+            digest-refresh)
+              echo "update-type=digest-refresh" >> "${GITHUB_OUTPUT}"
+              if [[ "${PACKAGE_ECOSYSTEM}" == docker && ( "${PHASE}" == 2 || "${PHASE}" == 3 ) ]]; then
+                echo "should-auto-merge=true" >> "${GITHUB_OUTPUT}"
+              else
+                echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
+              fi
+              ;;
             version-update:semver-major)
               echo "update-type=major" >> "${GITHUB_OUTPUT}"
               echo "should-auto-merge=false" >> "${GITHUB_OUTPUT}"
@@ -224,10 +1117,6 @@ jobs:
                 [[ -n "${PREVIOUS_VERSION}" && -n "${NEW_VERSION}" ]]; then
                 echo "update-type=github-actions-non-semver" >> "${GITHUB_OUTPUT}"
                 echo "❌ Not eligible: GitHub Actions reference update does not expose a semver update-type"
-              # Fallback to PR title parsing only when fetch-metadata returns empty outputs
-              # for non-GitHub-Actions ecosystems.
-              elif [[ "${PACKAGE_ECOSYSTEM}" != "github_actions" ]] && fallback_from_pr_title; then
-                :
               else
                 echo "update-type=metadata-unavailable" >> "${GITHUB_OUTPUT}"
                 echo "❌ Not eligible: Dependabot metadata did not include an update type"
@@ -240,66 +1129,233 @@ jobs:
               ;;
           esac
 
-  # Enable auto-merge for eligible PRs
+  source-safety:
+    # GitHub lets skipped required jobs pass. Use a different check name for
+    # terminal events so their result cannot satisfy a reopened PR's gate.
+    name: >-
+      ${{ github.event.pull_request.state == 'closed' && 'Closed Pull Request' || 'Dependabot Source Safety' }}
+    needs: check-eligibility
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # GitHub requires repository write access to disable auto-merge.
+      contents: write
+      pull-requests: write
+    outputs:
+      check-run-id: ${{ steps.identity.outputs.check-run-id }}
+    steps:
+      - name: Reconcile automated enrollment against this exact head
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ELIGIBLE: >-
+            ${{ needs.check-eligibility.result == 'success' &&
+                needs.check-eligibility.outputs.should-auto-merge == 'true' && inputs.merge-method == 'squash' }}
+          POLICY_REJECTION: ${{ needs.check-eligibility.outputs.policy-rejection }}
+          PUBLISHER_EVENTS: ${{ inputs.publisher-events }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const eventPr = context.payload.pull_request;
+            const pull_number = eventPr?.number;
+            const expected = eventPr?.head?.sha;
+            const unavailable = 'Current PR enrollment identity is unavailable or changed';
+            if (!Number.isSafeInteger(pull_number) || pull_number <= 0 ||
+                !/^[a-f0-9]{40}$/.test(expected ?? '') ||
+                !['open', 'closed'].includes(eventPr?.state)) {
+              throw new Error(unavailable);
+            }
+            const read = async () => {
+              const pr = (await github.rest.pulls.get({ owner, repo, pull_number })).data;
+              if (pr?.number !== pull_number || pr.head?.sha !== expected) {
+                throw new Error(unavailable);
+              }
+              if (pr.state === 'closed' && eventPr.state === 'open' && typeof pr.merged === 'boolean') {
+                throw new Error('Pull request closed during Source Safety reconciliation');
+              }
+              if (pr.state !== eventPr.state) throw new Error(unavailable);
+              if (pr.state === 'closed') {
+                if (typeof pr.merged !== 'boolean' ||
+                    (eventPr.merged !== undefined && pr.merged !== eventPr.merged)) {
+                  throw new Error(unavailable);
+                }
+                return pr;
+              }
+              if (!Object.hasOwn(pr, 'auto_merge') || !Array.isArray(pr.labels) ||
+                  (pr.auto_merge && !pr.auto_merge.enabled_by?.login)) {
+                throw new Error(unavailable);
+              }
+              return pr;
+            };
+            const legacy = 'github-actions[bot]';
+            const merger = 'secpal-dependabot-merger[bot]';
+            const managed = new Set([legacy, merger]);
+            const wanted = process.env.PUBLISHER_EVENTS === 'true' ? merger : legacy;
+            let pr = await read();
+            if (pr.state === 'closed') return;
+            const needsRevocation = (pr) => {
+              const enrolledBy = pr.auto_merge?.enabled_by.login;
+              return pr.user.login === 'dependabot[bot]' && managed.has(enrolledBy) &&
+                (enrolledBy !== wanted || process.env.ELIGIBLE !== 'true' ||
+                  !pr.labels.some(label => label.name === 'dependencies') ||
+                  pr.base.ref !== 'main' || pr.draft || pr.auto_merge.merge_method !== 'squash');
+            };
+            if (needsRevocation(pr)) pr = await read();
+            if (needsRevocation(pr)) {
+              await github.graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }',
+                { id: pr.node_id });
+              if (managed.has((await read()).auto_merge?.enabled_by.login)) {
+                throw new Error('Unsafe automated enrollment is still active');
+              }
+            }
+            if (pr.user.login === 'dependabot[bot]' && process.env.POLICY_REJECTION) {
+              throw new Error(process.env.POLICY_REJECTION);
+            }
+
+      - name: Record the native safety check identity
+        id: identity
+        if: github.event.pull_request.state == 'open'
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: printf 'check-run-id=%s\n' "$CHECK_RUN_ID" >> "$GITHUB_OUTPUT"
+
+  # Enrollment is informational; branch protection owns quality admission.
   auto-merge:
     name: Enable Auto-Merge
     runs-on: ubuntu-latest
-    needs: check-eligibility
-    if: needs.check-eligibility.outputs.should-auto-merge == 'true'
+    needs: [check-eligibility, source-safety]
+    if: >-
+      needs.check-eligibility.outputs.should-auto-merge == 'true' &&
+      needs.source-safety.outputs.check-run-id != ''
     timeout-minutes: 20
     steps:
-      - name: Wait for CI checks
-        id: wait-for-checks
-        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+      - name: Preserve existing operator enrollment
+        id: enrollment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          wait-interval: 10
-          # For reusable workflows, the check name format is "caller_job / callee_job"
-          # The caller job is named "auto-merge" and this job is "Enable Auto-Merge"
-          running-workflow-name: "auto-merge / Enable Auto-Merge"
-          allowed-conclusions: success,skipped,neutral
-          # Also ignore by explicit check name as backup
-          ignore-checks: >-
-            Dependabot Auto-Merge,
-            auto-merge / Enable Auto-Merge,
-            auto-merge / Check Auto-Merge Eligibility
-        continue-on-error: true
+          script: |
+            const pr = (await github.rest.pulls.get({ ...context.repo,
+              pull_number: context.payload.pull_request.number })).data;
+            if (pr.head.sha !== context.payload.pull_request.head.sha || pr.base.ref !== 'main' ||
+                pr.state !== 'open' || pr.draft || !Object.hasOwn(pr, 'auto_merge') ||
+                !Array.isArray(pr.labels)) throw new Error('PR changed');
+            core.setOutput('required', pr.auto_merge === null &&
+              pr.labels.some(label => label.name === 'dependencies') ? 'true' : 'false');
 
-      - name: Log wait result
-        run: |
-          echo "Wait for checks outcome: ${{ steps.wait-for-checks.outcome }}"
-          echo "Wait for checks conclusion: ${{ steps.wait-for-checks.conclusion }}"
-          if [[ "${{ steps.wait-for-checks.outcome }}" == "failure" ]]; then
-            echo "⚠️ Wait for checks failed or timed out"
-            echo "   This is expected if there are no other CI checks configured for this repository."
-            echo "   The workflow will continue with auto-merge since continue-on-error is set."
-          else
-            echo "✅ All CI checks passed or were skipped"
-          fi
+      - name: Mint a token for the current publisher repository
+        if: >-
+          steps.enrollment.outputs.required == 'true' && inputs.publisher-events &&
+          contains(fromJSON('["SecPal/api","SecPal/frontend","SecPal/secpal.app"]'), github.repository)
+        id: merger-app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.DEPENDABOT_MERGER_APP_ID }}
+          private-key: ${{ secrets.dependabot-merger-private-key }}
+          owner: SecPal
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: ${{ needs.check-eligibility.outputs.workflow-write == 'true' && 'write' || '' }}
 
       - name: Enable auto-merge
+        if: steps.enrollment.outputs.required == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHER_EVENTS: ${{ inputs.publisher-events }}
+          MERGER_APP: ${{ steps.merger-app.outputs.app-slug }}
+          MERGER_TOKEN: ${{ steps.merger-app.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           MERGE_METHOD: ${{ inputs.merge-method }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ needs.check-eligibility.outputs.verified-base }}
+          SAFETY_CHECK_ID: ${{ needs.source-safety.outputs.check-run-id }}
         run: |
+          set -euo pipefail
+          reject() {
+            printf '%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          }
+          [[ "$SAFETY_CHECK_ID" =~ ^[1-9][0-9]*$ && "$EXPECTED_BASE" =~ ^[a-f0-9]{40}$ ]] ||
+            reject 'The verified base or native Source Safety check identity is missing.'
+
+          # The completed job can take time to appear in GitHub's PR check rollup.
+          # Retry only absent or pending evidence for the exact check this run produced.
+          delay=2
+          for attempt in 1 2 3 4 5; do
+            checks=$(gh api graphql --paginate --slurp \
+              -f owner="${GITHUB_REPOSITORY%%/*}" -f repository="${GITHUB_REPOSITORY#*/}" -F number="$PR_NUMBER" \
+              -f query='
+                query($owner: String!, $repository: String!, $number: Int!, $endCursor: String) {
+                  repository(owner: $owner, name: $repository) {
+                    pullRequest(number: $number) {
+                      headRefOid baseRefOid baseRefName state isDraft
+                      commits(last: 1) {
+                        nodes {
+                          commit {
+                            oid
+                            statusCheckRollup {
+                              contexts(first: 100, after: $endCursor) {
+                                pageInfo { hasNextPage endCursor }
+                                nodes {
+                                  ... on CheckRun {
+                                    databaseId name status conclusion detailsUrl isRequired(pullRequestNumber: $number)
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }') || reject 'GitHub could not read the required Source Safety check.'
+            check_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/job/${SAFETY_CHECK_ID}"
+            result=$(jq -er --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" \
+              --arg id "$SAFETY_CHECK_ID" --arg url "$check_url" '
+              map(.data.repository.pullRequest) |
+              if length == 0 or any(.[]; .headRefOid != $head or .baseRefOid != $base or
+                  .baseRefName != "main" or .state != "OPEN" or .isDraft != false or
+                  .commits.nodes[0].commit.oid != $head) then "changed"
+              else
+                [.[] | .commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]? |
+                  select((.databaseId | tostring) == $id)] |
+                if length == 0 then "pending"
+                elif length != 1 or .[0].isRequired != true or
+                  .[0].name != "auto-merge / Dependabot Source Safety" or .[0].detailsUrl != $url then "invalid"
+                elif .[0].status != "COMPLETED" then "pending"
+                elif .[0].conclusion == "SUCCESS" then "verified"
+                else "invalid" end
+              end
+            ' <<< "$checks") || reject 'GitHub returned invalid Source Safety check evidence.'
+            case "$result" in
+              verified) break ;;
+              changed) reject 'The PR head, base or state changed after Source Safety verification.' ;;
+              invalid) reject "Check $SAFETY_CHECK_ID is not the unique successful required Source Safety check." ;;
+            esac
+            if [[ "$attempt" != 5 ]]; then
+              sleep "$delay"
+              delay=$((delay * 2))
+            fi
+          done
+          [[ "$result" == verified ]] ||
+            reject "GitHub did not report a completed required Source Safety check ($SAFETY_CHECK_ID) within the retry window."
           echo "🤖 Enabling auto-merge..."
           echo "PR: ${PR_URL}"
           echo "Update type: ${{ needs.check-eligibility.outputs.update-type }}"
           echo "Merge method: ${MERGE_METHOD}"
           echo "Phase: ${{ inputs.phase }}"
 
-          # Enable auto-merge with configured merge strategy
+          merge_token="$GH_TOKEN"
+          if [[ "${PUBLISHER_EVENTS:-false}" == true ]]; then
+            [[ "${MERGER_APP:-}" == secpal-dependabot-merger && -n "${MERGER_TOKEN:-}" ]] ||
+              reject 'The scoped SecPal merger App token is missing or belongs to another App.'
+            merge_token="$MERGER_TOKEN"
+          fi
+          # The workflow token reads required checks; the selected identity enrolls the PR.
           case "${MERGE_METHOD}" in
             squash)
-              gh pr merge --auto --squash "${PR_URL}"
-              ;;
-            rebase)
-              gh pr merge --auto --rebase "${PR_URL}"
-              ;;
-            merge)
-              gh pr merge --auto --merge "${PR_URL}"
+              GH_TOKEN="$merge_token" gh pr merge --auto --squash --match-head-commit "${EXPECTED_HEAD}" "${PR_URL}"
               ;;
             *)
               echo "❌ Invalid merge method: ${MERGE_METHOD}"
@@ -309,45 +1365,7 @@ jobs:
 
           echo "✅ Auto-merge enabled! PR will merge when all checks pass."
 
-      - name: Add comment
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const phase = '${{ inputs.phase }}';
-            const updateType = '${{ needs.check-eligibility.outputs.update-type }}';
-            const mergeMethod = '${{ inputs.merge-method }}';
-
-            let policyText = '';
-            if (phase === '1') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- 🔍 MINOR updates: Manual review\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            } else if (phase === '2') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- ✅ MINOR updates: Auto-merge\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            } else if (phase === '3') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- ✅ MINOR updates: Auto-merge\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            }
-
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `🤖 **Auto-merge enabled** for this ${updateType} update.\n\n` +
-                    `This PR will automatically merge when all required checks pass.\n\n` +
-                    `**Configuration:**\n` +
-                    `- Update type: \`${updateType}\`\n` +
-                    `- Merge strategy: \`${mergeMethod}\`\n` +
-                    `- Policy phase: \`${phase}\`\n\n` +
-                    `**Current auto-merge policy (Phase ${phase}):**\n${policyText}\n\n` +
-                    `**Rollback:** If issues occur, use \`git revert\` on the merge commit.\n\n` +
-                    `_Automated by Dependabot Auto-Merge Workflow_`
-            })
-
-  # Skip auto-merge for non-eligible PRs (informational)
+  # Report decisions in the run, avoiding stale or repeated PR comments.
   skip-auto-merge:
     name: Skip Auto-Merge
     runs-on: ubuntu-latest
@@ -355,111 +1373,16 @@ jobs:
     if: >-
       needs.check-eligibility.outputs.should-auto-merge != 'true' &&
       github.event.pull_request.user.login == 'dependabot[bot]'
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Add comment for manual review
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const updateType = '${{ needs.check-eligibility.outputs.update-type }}';
-            const phase = '${{ inputs.phase }}';
-            let emoji = '🔍';
-            let title = 'Manual review required';
-            let reason = 'This update requires manual review.';
-
-            if (updateType === 'major') {
-              emoji = '⚠️';
-              title = 'MAJOR version update detected';
-              reason = 'This is a **MAJOR** version update which may contain breaking changes.\n\n' +
-                       '**Action required:**\n' +
-                       '1. Review the changelog for breaking changes\n' +
-                       '2. Update code if necessary\n' +
-                       '3. Verify all tests pass\n' +
-                       '4. Merge manually after verification';
-              if (phase === '3') {
-                reason += '\n\n**Note:** Major updates require manual review in every phase.';
-              }
-            } else if (updateType === 'minor') {
-              emoji = '🔍';
-              title = 'MINOR version update detected';
-              reason = 'This is a **MINOR** version update which may contain new features.\n\n' +
-                       '**Action required:**\n' +
-                       '1. Review the changelog for new features\n' +
-                       '2. Consider if new features should be utilized\n' +
-                       '3. Verify all tests pass\n' +
-                       '4. Merge manually after verification';
-              if (phase === '1') {
-                reason += '\n\n**Note:** In Phase 2, MINOR updates will be auto-merged.';
-              } else if (phase === '2' || phase === '3') {
-                reason += '\n\n⚠️ **Note:** Your policy is set to Phase ' + phase +
-                          ' but this PR was not auto-merged. Check the logs for details.';
-              }
-            } else if (updateType === 'github-actions-non-semver') {
-              emoji = '🔒';
-              title = 'GitHub Actions reference update requires manual review';
-              reason = 'This Dependabot PR updates a GitHub Actions workflow reference pinned to a commit SHA.\n\n' +
-                       'Dependabot does not expose a semver `update-type` for this update shape, ' +
-                       'so the auto-merge policy treats it as manual review only.\n\n' +
-                       '**Action required:**\n' +
-                       '1. Review the upstream workflow or action diff\n' +
-                       '2. Verify the pinned commit is expected\n' +
-                       '3. Merge manually after verification';
-            } else if (updateType === 'metadata-unavailable') {
-              emoji = '❓';
-              title = 'Dependabot metadata did not include an update type';
-              reason = 'The Dependabot metadata action did not return a semver update classification for this PR.\n\n' +
-                       'Please review manually.';
-            } else if (updateType === 'maintainer-changes') {
-              emoji = '🛠️';
-              title = 'Dependabot PR includes maintainer changes';
-              reason = 'This Dependabot PR includes maintainer-authored changes.\n\n' +
-                       'The auto-merge workflow therefore fails closed.\n\n' +
-                       '**Action required:**\n' +
-                       '1. Review the maintainer-authored diff\n' +
-                       '2. Verify the dependency update is still safe\n' +
-                       '3. Merge manually after verification';
-            } else if (updateType === 'grouped-update') {
-              emoji = '🧩';
-              title = 'Grouped Dependabot PR requires manual review';
-              reason = 'This Dependabot PR uses an unversioned, unknown, or mismatched dependency group.\n\n' +
-                       'Only the configured homogeneous PATCH, MINOR, and MAJOR groups are trusted ' +
-                       'for semver policy decisions.\n\n' +
-                       '**Action required:**\n' +
-                       '1. Review each dependency in the group\n' +
-                       '2. Confirm there are no SHA-pinned or non-semver updates\n' +
-                       '3. Merge manually after verification';
-            } else if (updateType === 'non-semver') {
-              emoji = '❓';
-              title = 'Non-semver dependency update requires manual review';
-              reason = 'Dependabot reported a non-semver update classification for this PR.\n\n' +
-                       'Please review manually.';
-            } else {
-              emoji = '🔍';
-              reason = `Update type: \`${updateType}\`\n\nPlease review and merge manually.`;
-            }
-
-            let policyText = '';
-            if (phase === '1') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- 🔍 MINOR updates: Manual review\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            } else if (phase === '2') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- ✅ MINOR updates: Auto-merge\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            } else if (phase === '3') {
-              policyText = '- ✅ PATCH updates: Auto-merge\n' +
-                           '- ✅ MINOR updates: Auto-merge\n' +
-                           '- ⚠️ MAJOR updates: Manual review';
-            }
-
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `${emoji} **${title}**\n\n` +
-                    `${reason}\n\n` +
-                    `---\n` +
-                    `**Current auto-merge policy (Phase ${phase}):**\n${policyText}\n\n` +
-                    `_See policy: \`SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml\`_`
-            })
+      - name: Record the decision
+        env:
+          UPDATE_TYPE: ${{ needs.check-eligibility.outputs.update-type }}
+          POLICY_REJECTION: ${{ needs.check-eligibility.outputs.policy-rejection }}
+        run: |
+          if [[ -n "$POLICY_REJECTION" ]]; then
+            printf '%s\n' "$POLICY_REJECTION" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Manual review required (%s).\n' "$UPDATE_TYPE" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -96,15 +96,14 @@ fi
 FORMAT_EXIT=0
 if command -v npx >/dev/null 2>&1; then
   git ls-files -z -- '*.md' '*.yml' '*.yaml' '*.json' '*.ts' '*.tsx' '*.js' '*.jsx' \
-    | xargs -0 npx --yes prettier@3.5.3 --check -- || FORMAT_EXIT=1
-  if [ -x ./node_modules/.bin/markdownlint ]; then
-    git ls-files -z -- '*.md' \
-      | xargs -0 ./node_modules/.bin/markdownlint --config .markdownlint.json -- || FORMAT_EXIT=1
-  else
-    echo "ℹ️  markdownlint not found in node_modules — run 'npm ci' first for reproducible linting." >&2
-    git ls-files -z -- '*.md' \
-      | xargs -0 npx --yes --package markdownlint-cli@0.49.0 markdownlint --config .markdownlint.json -- || FORMAT_EXIT=1
-  fi
+    | xargs -0 npx --yes prettier@3.10.1 --check -- || FORMAT_EXIT=1
+fi
+if [ -x ./node_modules/.bin/markdownlint ]; then
+  git ls-files -z -- '*.md' \
+    | xargs -0 ./node_modules/.bin/markdownlint --config .markdownlint.json -- || FORMAT_EXIT=1
+else
+  echo "ℹ️  markdownlint not found in node_modules — run 'npm ci' first for reproducible linting." >&2
+  FORMAT_EXIT=1
 fi
 # Workflow linting is enforced by pre-commit hooks and CI.
 # Local preflight keeps this as guidance only because direct actionlint runs
@@ -181,56 +180,11 @@ if [ -f tests/reusable-workflow-policy.sh ]; then
   }
 fi
 
-if [ -f tests/reusable-copilot-instructions-provenance.sh ]; then
-  bash tests/reusable-copilot-instructions-provenance.sh || {
-    echo "" >&2
-    echo "❌ Reusable Copilot workflow provenance regression test failed!" >&2
-    echo "Bind governance code to the called workflow revision and pin every external action." >&2
-    exit 1
-  }
-fi
-
 if [ -f tests/android-consumed-workflow-action-pins.sh ]; then
   bash tests/android-consumed-workflow-action-pins.sh || {
     echo "" >&2
     echo "❌ Android-consumed reusable workflow action pin validation failed!" >&2
     echo "Pin every nested external action to a documented full commit SHA before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/project-automation-core.sh ]; then
-  bash tests/project-automation-core.sh || {
-    echo "" >&2
-    echo "❌ Project automation workflow token-input regression test failed!" >&2
-    echo "Use the supported client-id input while preserving the APP_ID and APP_PRIVATE_KEY secret contract." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/deploy-main-workflow.sh ]; then
-  bash tests/deploy-main-workflow.sh || {
-    echo "" >&2
-    echo "❌ Deploy-main workflow regression test failed!" >&2
-    echo "Restore the guarded main-branch VPS deployment workflow contract before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/copilot-review-memory.sh ]; then
-  bash tests/copilot-review-memory.sh || {
-    echo "" >&2
-    echo "❌ Copilot review memory workflow regression test failed!" >&2
-    echo "Keep privileged review-event local script execution pinned to trusted base code before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/copilot-review-memory-errors.sh ]; then
-  bash tests/copilot-review-memory-errors.sh || {
-    echo "" >&2
-    echo "❌ Copilot review memory workflow diagnostics regression test failed!" >&2
-    echo "Keep missing-line failures in the privileged review-event regression explicit before continuing." >&2
     exit 1
   }
 fi
@@ -253,47 +207,11 @@ if [ -f tests/audit-closed-epics.sh ]; then
   }
 fi
 
-if [ -f tests/pull-request-template.sh ]; then
-  bash tests/pull-request-template.sh || {
-    echo "" >&2
-    echo "❌ Pull request template regression test failed!" >&2
-    echo "Review the test output above and restore any required pull request template content, including the changelog verification checklist item and the no-overstatement reminder, before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/pull-request-evidence.sh ]; then
-  bash tests/pull-request-evidence.sh || {
-    echo "" >&2
-    echo "❌ Pull request evidence regression test failed!" >&2
-    echo "Restore the PR evidence template section, validator script, and workflow wiring before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/pull-request-english.sh ]; then
-  bash tests/pull-request-english.sh || {
-    echo "" >&2
-    echo "❌ Pull request English-language regression test failed!" >&2
-    echo "Restore the English PR validator script, workflow wiring, template reminder, and enforcement/advisory documentation before continuing." >&2
-    exit 1
-  }
-fi
-
 if [ -f tests/pull-request-commit-signatures.sh ]; then
   bash tests/pull-request-commit-signatures.sh || {
     echo "" >&2
     echo "❌ Pull request commit signature regression test failed!" >&2
     echo "Restore the commit-signature validator script, workflow wiring, and enforcement/advisory documentation before continuing." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/setup-project-board.sh ]; then
-  bash tests/setup-project-board.sh || {
-    echo "" >&2
-    echo "❌ Project board helper regression test failed!" >&2
-    echo "Fix project board helper collateral before continuing." >&2
     exit 1
   }
 fi
@@ -370,21 +288,18 @@ if [ -f tests/validate-ai-instructions.sh ]; then
   }
 fi
 
-if [ -f tests/validate-copilot-instructions.sh ]; then
-  bash tests/validate-copilot-instructions.sh || {
-    echo "" >&2
-    echo "❌ Copilot-instructions compatibility regression test failed!" >&2
-    echo "Fix scripts/validate-copilot-instructions.sh and the legacy reusable workflow compatibility path before continuing." >&2
-    exit 1
-  }
-fi
-
 python3 tests/evidence-architecture-governance.py || {
   echo "" >&2
   echo "❌ Evidence architecture governance regression test failed!" >&2
   echo "Keep the canonical work-graph, evidence companion, and runtime baseline delegation connected." >&2
   exit 1
 }
+
+python3 -I scripts/secpal-evidence-architecture.py --repository-root . --repository SecPal/.github || {
+  echo "❌ Evidence Architecture declaration validation failed!" >&2
+  exit 1
+}
+python3 tests/secpal-evidence-architecture.py || exit 1
 
 run_postgresql_18_baseline_governance
 
@@ -397,54 +312,11 @@ if [ -f tests/sync-required-checks.sh ]; then
   }
 fi
 
-if [ -f tests/polyscope-state-audit.sh ]; then
-  bash tests/polyscope-state-audit.sh || {
-    echo "" >&2
-    echo "❌ Polyscope state audit regression test failed!" >&2
-    echo "Fix scripts/audit-polyscope-state.py before continuing." >&2
-    exit 1
-  }
-fi
-
-python3 -m unittest tests/polyscope-work-graph-advisory.py
-python3 -m unittest tests/secpal-pr-advisory-unit.py
-python3 -m unittest tests/secpal-work-graph-replan-unit.py
-python3 -m unittest tests/polyscope-work-graph-replanning.py
-
-for preview_test in \
-  tests/polyscope-postgresql-socket-proxy.py \
-  tests/cleanup-polyscope-container-preview.py \
-  tests/render-polyscope-container-caddy.py \
-  tests/refresh-polyscope-container-preview.py \
-  tests/run-polyscope-container-preview.py \
-  tests/install-polyscope-container-preview.py; do
-  if [ -f "$preview_test" ]; then
-    python3 "$preview_test" || {
-      echo "" >&2
-      echo "❌ Polyscope container-preview regression test failed: $preview_test" >&2
-      echo "Keep the preview router, database bridge, and installer fail-closed." >&2
-      exit 1
-    }
-  fi
-done
-
-if [ -f tests/polyscope-clone-reaper.sh ]; then
-  bash tests/polyscope-clone-reaper.sh || {
-    echo "" >&2
-    echo "❌ Polyscope clone reaper regression test failed!" >&2
-    echo "Keep scripts/reap-polyscope-clones.py conservative: database allowlist, grace period, locks, and live processes must all protect clone roots." >&2
-    exit 1
-  }
-fi
-
-if [ -f tests/polyscope-rollout.sh ]; then
-  bash tests/polyscope-rollout.sh || {
-    echo "" >&2
-    echo "❌ Polyscope rollout regression test failed!" >&2
-    echo "Fix scripts/polyscope-rollout.py or scripts/install-polyscope-rollout.sh before continuing." >&2
-    exit 1
-  }
-fi
+python3 -m unittest tests/secpal-work-graph-unit.py
+python3 -m unittest tests/secpal-work-graph-adapter.py
+python3 -m unittest tests/secpal-work-graph-audit.py
+python3 -m unittest tests/secpal-trivy-repository-scan-unit.py
+python3 -m unittest tests/secpal-trivy-action-archive.py
 
 if [ -f tests/license-compatibility.sh ]; then
   bash tests/license-compatibility.sh || {

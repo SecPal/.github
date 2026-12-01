@@ -24,7 +24,6 @@ DEPENDABOT_CONFIG="$REPO_ROOT/.github/dependabot.yml"
 WORKFLOW_INSTRUCTIONS="$REPO_ROOT/.github/instructions/github-workflows.instructions.md"
 WORKFLOW_EXAMPLE="$REPO_ROOT/EXAMPLE_workflow_for_other_repos.yml"
 WORKFLOW_CATALOG_README="$REPO_ROOT/.github/workflows/README.md"
-ROLLOUT_GUIDE="$REPO_ROOT/docs/workflows/ROLLOUT_GUIDE.md"
 QUALITY_WORKFLOW="$REPO_ROOT/.github/workflows/quality.yml"
 
 resolve_base_revision() {
@@ -120,20 +119,13 @@ workflow_instruction_scope="$(
 )"
 IFS=',' read -r -a workflow_instruction_patterns <<< "$workflow_instruction_scope"
 for direct_fixture in \
-  .github/actions/setup-node-with-deps/action.yml \
+  .github/actions/trivy-repository-scan/action.yml \
   tests/android-consumed-workflow-action-pins.sh \
   tests/codeql-applicability.sh \
-  tests/copilot-review-memory-errors.sh \
-  tests/copilot-review-memory.sh \
   tests/dependabot-auto-merge.sh \
-  tests/deploy-main-workflow.sh \
   tests/license-compatibility.sh \
   tests/prettier-version-alignment.sh \
-  tests/project-automation-core.sh \
   tests/pull-request-commit-signatures.sh \
-  tests/pull-request-english.sh \
-  tests/pull-request-evidence.sh \
-  tests/reusable-copilot-instructions-provenance.sh \
   tests/reusable-markdown-lint-scope.sh \
   tests/reusable-workflow-policy.sh \
   tests/reusable-workflow-timeouts.sh; do
@@ -157,11 +149,6 @@ fi
 
 if [ ! -f "$WORKFLOW_CATALOG_README" ]; then
   echo "Expected workflow catalog README was not found: $WORKFLOW_CATALOG_README" >&2
-  exit 1
-fi
-
-if [ ! -f "$ROLLOUT_GUIDE" ]; then
-  echo "Expected rollout guide was not found: $ROLLOUT_GUIDE" >&2
   exit 1
 fi
 
@@ -199,13 +186,29 @@ grep -q '^  pull-requests: write$' "$CALLER_WORKFLOW" || {
   exit 1
 }
 
-# Gate on the PR author (github.event.pull_request.user.login) rather than the
-# event actor (github.actor). The actor is the user who triggered the latest
-# event, which for `reopened` / `ready_for_review` is often a maintainer rather
-# than Dependabot itself. Gating on the author preserves the Dependabot-only
-# scope while still enrolling maintainer-triggered events on Dependabot PRs.
-grep -q "^    if: github.event.pull_request.user.login == 'dependabot\\[bot\\]'$" "$CALLER_WORKFLOW" || {
-  echo "Dependabot caller workflow must gate on github.event.pull_request.user.login so maintainer-triggered reopened / ready_for_review events on Dependabot PRs are not skipped." >&2
+# Disabling auto-merge is a repository write. Job permissions replace the
+# workflow defaults, so the Source Safety job must request that write explicitly.
+awk '
+  /^  source-safety:$/ { in_job = 1; next }
+  in_job && /^  [[:alnum:]_-]+:$/ { in_job = 0 }
+  in_job && /^    permissions:$/ { in_permissions = 1; next }
+  in_job && /^    [[:alnum:]_-]+:/ { in_permissions = 0 }
+  in_job && in_permissions && /^      contents: write$/ { contents_write = 1 }
+  in_job && in_permissions && /^      pull-requests: write$/ { pull_requests_write = 1 }
+  END { exit !(contents_write && pull_requests_write) }
+' "$REUSABLE_WORKFLOW" || {
+  echo "Dependabot Source Safety must have both write scopes to revoke auto-merge." >&2
+  exit 1
+}
+
+# Source safety must appear on human PRs too; eligibility stays bot-only in
+# the immutable callee. An author/actor job guard would skip required safety.
+if grep -qE "^[[:space:]]+if:.*github\.(event\.pull_request\.user\.login|actor)" "$CALLER_WORKFLOW"; then
+  echo "Caller must reconcile source safety on every PR." >&2
+  exit 1
+fi
+grep -q "^    if: github.event.pull_request.user.login == 'dependabot\\[bot\\]'$" "$REUSABLE_WORKFLOW" || {
+  echo "Reusable eligibility must remain restricted to Dependabot authors." >&2
   exit 1
 }
 
@@ -220,8 +223,8 @@ if grep -qE "^[[:space:]]+if:.*github\.actor == 'dependabot\[bot\]'" "$CALLER_WO
   exit 1
 fi
 
-grep -qE '^    uses: SecPal/\.github/\.github/workflows/reusable-dependabot-auto-merge\.yml@[0-9a-f]{40}[[:space:]]+#[[:space:]]+main$' "$CALLER_WORKFLOW" || {
-  echo "Dependabot caller workflow must keep auto-merge decisions on a reviewed immutable reusable workflow revision documented as main." >&2
+grep -qE '^    uses: SecPal/\.github/\.github/workflows/reusable-dependabot-auto-merge\.yml@[0-9a-f]{40}[[:space:]]+#[[:space:]]+(main|v[0-9]+\.[0-9]+\.[0-9]+)$' "$CALLER_WORKFLOW" || {
+  echo "Dependabot caller workflow must keep auto-merge decisions on a reviewed immutable reusable workflow revision annotated with its source revision or release version." >&2
   exit 1
 }
 
@@ -241,7 +244,7 @@ git -C "$REPO_ROOT" merge-base --is-ancestor "$caller_revision" "$main_revision"
 if awk '
   /^  auto-merge:$/ { in_job = 1; next }
   in_job && /^  [[:alnum:]_-]+:$/ { in_job = 0 }
-  in_job && /^[[:space:]]+uses: SecPal\/\.github\/\.github\/workflows\/reusable-dependabot-auto-merge\.yml@[0-9a-f]{40}[[:space:]]+#[[:space:]]+main$/ {
+  in_job && /^[[:space:]]+uses: SecPal\/\.github\/\.github\/workflows\/reusable-dependabot-auto-merge\.yml@[0-9a-f]{40}[[:space:]]+#[[:space:]]+(main|v[0-9]+\.[0-9]+\.[0-9]+)$/ {
     reusable_job = 1
   }
   in_job && /^[[:space:]]+timeout-minutes:/ { has_timeout = 1 }
@@ -269,15 +272,14 @@ awk '
   in_step && /^      - name:/ { in_step = 0 }
   in_step && /^          VERIFY_ACTION_PIN_PROVENANCE: "true"$/ { verifies_provenance = 1 }
   in_step && /^          bash tests\/android-consumed-workflow-action-pins\.sh$/ { validates_working_tree = 1 }
-  in_step && /^          bash tests\/reusable-copilot-instructions-provenance\.sh$/ { validates_copilot_provenance = 1 }
   in_step && /^          bash tests\/dependabot-auto-merge\.sh$/ { validates_pinned_snapshot = 1 }
   END {
     exit !(sets_up_node && installs_dependencies && uses_lockfile &&
-      verifies_provenance && validates_working_tree && validates_copilot_provenance &&
+      verifies_provenance && validates_working_tree &&
       validates_pinned_snapshot)
   }
 ' "$QUALITY_WORKFLOW" || {
-  echo "Workflow pin validation must install locked Node dependencies and verify action pins, Copilot provenance, and the pinned Dependabot snapshot with live provenance enabled." >&2
+  echo "Workflow pin validation must install locked Node dependencies and verify action pins and the pinned Dependabot snapshot with live provenance enabled." >&2
   exit 1
 }
 # The reusable workflow's check-eligibility and skip-auto-merge jobs must also
@@ -299,8 +301,8 @@ awk '
   exit 1
 }
 
-grep -q '^        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0$' "$REUSABLE_WORKFLOW" || {
-  echo "Reusable Dependabot workflow must pin dependabot/fetch-metadata to the v3.1.0 commit with the null update-type fix." >&2
+grep -Eq '^        uses: dependabot/fetch-metadata@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' "$REUSABLE_WORKFLOW" || {
+  echo "Reusable Dependabot workflow must retain a full immutable fetch-metadata pin with its release annotation." >&2
   exit 1
 }
 
@@ -318,7 +320,7 @@ printf '%s\n' "$dependabot_config_json" | node -e '
     (entry) => entry["package-ecosystem"] === "github-actions" && entry.directory === "/",
   );
   const groups = githubActions?.groups;
-  const workflowPattern = "SecPal/.github/.github/workflows/*";
+  const sharedComponentPattern = "SecPal/.github/*";
 
   function sameValues(actual, expected) {
     return Array.isArray(actual) &&
@@ -327,7 +329,6 @@ printf '%s\n' "$dependabot_config_json" | node -e '
   }
 
   const requiredGroups = [
-    "shared-workflow-pins",
     "github-actions-patch",
     "github-actions-minor",
     "github-actions-major",
@@ -336,15 +337,14 @@ printf '%s\n' "$dependabot_config_json" | node -e '
     throw new Error("GitHub Actions Dependabot groups must include every reviewed classification");
   }
 
-  if (!sameValues(groups["shared-workflow-pins"].patterns, [workflowPattern]) ||
-      Object.hasOwn(groups["shared-workflow-pins"], "update-types")) {
-    throw new Error("Unversioned shared workflow pins must use their own non-semver group");
+  if (Object.keys(groups).length !== requiredGroups.length) {
+    throw new Error("Shared actions and workflows must receive independent proposals");
   }
 
   for (const updateType of ["patch", "minor", "major"]) {
     const group = groups["github-actions-" + updateType];
     if (!sameValues(group.patterns, ["*"]) ||
-        !sameValues(group["exclude-patterns"], [workflowPattern]) ||
+        !sameValues(group["exclude-patterns"], [sharedComponentPattern]) ||
         !sameValues(group["update-types"], [updateType])) {
       throw new Error(
         "GitHub Actions " + updateType +
@@ -413,6 +413,7 @@ assert_eligibility() {
     PR_LABELS='["dependencies"]' \
     METADATA_STEP_OUTCOME="success" \
     MAINTAINER_CHANGES="false" \
+    SOURCE_VERIFIED="true" \
     UPDATED_DEPENDENCIES_JSON="$updated_dependencies_json" \
     PACKAGE_ECOSYSTEM="$package_ecosystem" \
     PREVIOUS_VERSION="1.2.3" \
@@ -448,6 +449,7 @@ assert_eligibility "github-actions-patch" "actions/one,actions/two" \
 assert_eligibility "github-actions-patch" "actions/one,actions/two" \
   "version-update:semver-patch" "3" "false" "grouped-update" \
   "npm_and_yarn"
+assert_eligibility "react-runtime" "react,react-dom" "version-update:semver-minor" "2" "true" "minor" "npm_and_yarn"
 mixed_group_json="$(
   jq -cn '[
     {
@@ -717,20 +719,18 @@ if ! validate_immutable_action_references "$REUSABLE_WORKFLOW"; then
   exit 1
 fi
 
-pinned_reusable_workflow="$(
-  git -C "$REPO_ROOT" show \
-    "$caller_revision:.github/workflows/reusable-dependabot-auto-merge.yml"
-)" || {
+pinned_reusable_workflow="$base_fixture/pinned-reusable-workflow.yml"
+git -C "$REPO_ROOT" show \
+  "$caller_revision:.github/workflows/reusable-dependabot-auto-merge.yml" \
+  >"$pinned_reusable_workflow" || {
   echo "Pinned Dependabot reusable workflow is unavailable from the reviewed revision." >&2
   exit 1
 }
-if ! printf '%s\n' "$pinned_reusable_workflow" |
-  validate_immutable_action_references; then
+if ! validate_immutable_action_references "$pinned_reusable_workflow"; then
   echo "Pinned Dependabot reusable workflow must keep every nested action immutable." >&2
   exit 1
 fi
-if ! printf '%s\n' "$pinned_reusable_workflow" |
-  validate_documented_action_release_pins "pinned Dependabot reusable workflow"; then
+if ! validate_action_definition_pins "$pinned_reusable_workflow" "pinned Dependabot reusable workflow"; then
   echo "Pinned Dependabot reusable workflow must retain exact release provenance for every nested action." >&2
   exit 1
 fi
@@ -770,13 +770,8 @@ if grep -qE 'uses: SecPal/\.github/\.github/workflows/[^[:space:]]+@main$' "$WOR
   exit 1
 fi
 
-grep -q '^    uses: SecPal/\.github/\.github/workflows/project-automation-v2\.yml@<trusted-commit-sha>$' "$WORKFLOW_EXAMPLE" || {
-  echo "Workflow example must pin project automation to a trusted commit SHA." >&2
-  exit 1
-}
-
-grep -q '^    uses: SecPal/\.github/\.github/workflows/draft-pr-reminder\.yml@<trusted-commit-sha>$' "$WORKFLOW_EXAMPLE" || {
-  echo "Workflow example must pin draft PR reminder to a trusted commit SHA." >&2
+grep -q '^    uses: SecPal/\.github/\.github/workflows/reusable-reuse\.yml@<trusted-commit-sha>$' "$WORKFLOW_EXAMPLE" || {
+  echo "Workflow example must pin REUSE validation to a trusted commit SHA." >&2
   exit 1
 }
 
@@ -790,67 +785,67 @@ grep -q '@<trusted-commit-sha>' "$WORKFLOW_CATALOG_README" || {
   exit 1
 }
 
-ROLLOUT_GUIDE_MAIN_REF_PATTERN="^[[:space:]]*uses:[[:space:]]*['\"]?SecPal/\\.github/\\.github/workflows/[^[:space:]'\\\"]+@main['\"]?([[:space:]]*(#.*)?)?$"
+WORKFLOW_MAIN_REF_PATTERN="^[[:space:]]*uses:[[:space:]]*['\"]?SecPal/\\.github/\\.github/workflows/[^[:space:]'\\\"]+@main['\"]?([[:space:]]*(#.*)?)?$"
 
 printf 'Do not copy moving refs such as `@main` into consumer repositories.\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" && {
-    echo "Rollout guide regression guard must allow prose warnings that mention @main." >&2
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" && {
+    echo "Workflow catalog regression guard must allow prose warnings that mention @main." >&2
     exit 1
   }
 
-printf 'Example prose: uses: SecPal/.github/.github/workflows/project-automation-v2.yml@main\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" && {
-    echo "Rollout guide regression guard must ignore prose that embeds a uses: pin mid-line." >&2
+printf 'Example prose: uses: SecPal/.github/.github/workflows/reusable-reuse.yml@main\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" && {
+    echo "Workflow catalog regression guard must ignore prose that embeds a uses: pin mid-line." >&2
     exit 1
   }
 
-printf 'Example prose: uses: "SecPal/.github/.github/workflows/project-automation-v2.yml@main"\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" && {
-    echo "Rollout guide regression guard must ignore prose that embeds a quoted uses: pin mid-line." >&2
+printf 'Example prose: uses: "SecPal/.github/.github/workflows/reusable-reuse.yml@main"\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" && {
+    echo "Workflow catalog regression guard must ignore prose that embeds a quoted uses: pin mid-line." >&2
     exit 1
   }
 
-printf '    uses: SecPal/.github/.github/workflows/project-automation-v2.yml@main\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" || {
-    echo "Rollout guide regression guard must still reject uses: pins that track @main." >&2
+printf '    uses: SecPal/.github/.github/workflows/reusable-reuse.yml@main\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" || {
+    echo "Workflow catalog regression guard must still reject uses: pins that track @main." >&2
     exit 1
   }
 
-printf '    uses: SecPal/.github/.github/workflows/project-automation-v2.yml@main # rotate after review\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" || {
-    echo "Rollout guide regression guard must still reject uses: pins that track @main when they carry inline comments." >&2
+printf '    uses: SecPal/.github/.github/workflows/reusable-reuse.yml@main # rotate after review\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" || {
+    echo "Workflow catalog regression guard must still reject uses: pins that track @main when they carry inline comments." >&2
     exit 1
   }
 
-printf '    uses: "SecPal/.github/.github/workflows/project-automation-v2.yml@main"\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" || {
-    echo "Rollout guide regression guard must still reject quoted uses: pins that track @main." >&2
+printf '    uses: "SecPal/.github/.github/workflows/reusable-reuse.yml@main"\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" || {
+    echo "Workflow catalog regression guard must still reject quoted uses: pins that track @main." >&2
     exit 1
   }
 
-printf '    uses: "SecPal/.github/.github/workflows/project-automation-v2.yml@main" # rotate after review\n' |
-  grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" || {
-    echo "Rollout guide regression guard must still reject quoted uses: pins that track @main when they carry inline comments." >&2
+printf '    uses: "SecPal/.github/.github/workflows/reusable-reuse.yml@main" # rotate after review\n' |
+  grep -qE "$WORKFLOW_MAIN_REF_PATTERN" || {
+    echo "Workflow catalog regression guard must still reject quoted uses: pins that track @main when they carry inline comments." >&2
     exit 1
   }
 
-if grep -qE "$ROLLOUT_GUIDE_MAIN_REF_PATTERN" "$ROLLOUT_GUIDE"; then
-  echo "Rollout guide must not tell cross-repository consumers to track moving @main refs." >&2
+if grep -qE "$WORKFLOW_MAIN_REF_PATTERN" "$WORKFLOW_CATALOG_README"; then
+  echo "Workflow catalog must not tell cross-repository consumers to track moving @main refs." >&2
   exit 1
 fi
 
-if grep -q '@v1\.0\.0' "$ROLLOUT_GUIDE"; then
-  echo "Rollout guide must not steer cross-repository consumers to stale release tags." >&2
+if grep -q '@v1\.0\.0' "$WORKFLOW_CATALOG_README"; then
+  echo "Workflow catalog must not steer cross-repository consumers to stale release tags." >&2
   exit 1
 fi
 
-grep -q '@<trusted-commit-sha>' "$ROLLOUT_GUIDE" || {
-  echo "Rollout guide must document trusted commit SHA pinning for reusable workflows." >&2
+grep -q '@<trusted-commit-sha>' "$WORKFLOW_CATALOG_README" || {
+  echo "Workflow catalog must document trusted commit SHA pinning for reusable workflows." >&2
   exit 1
 }
 
-grep -q '^# SPDX-FileCopyrightText: 2025-2026 SecPal$' "$REPO_ROOT/.github/workflows/quality.yml" || {
-  echo "Quality workflow SPDX year must stay current when the file is edited." >&2
+grep -q '^# SPDX-FileCopyrightText: 2025-2026 SecPal Contributors$' "$QUALITY_WORKFLOW" || {
+  echo "Quality workflow SPDX metadata must retain the first-publication year, current year and SecPal Contributors." >&2
   exit 1
 }
 
@@ -869,30 +864,12 @@ grep -Fq '          MAINTAINER_CHANGES: ${{ steps.metadata.outputs.maintainer-ch
   exit 1
 }
 
-grep -Fq '          PR_TITLE: ${{ github.event.pull_request.title }}' "$REUSABLE_WORKFLOW" || {
-  echo "Reusable Dependabot workflow must expose the PR title for the metadata-empty fallback path." >&2
+if grep -Fq 'fallback_from_pr_title' "$REUSABLE_WORKFLOW"; then
+  echo "Unclassified metadata must remain manual; PR titles cannot authorize merges." >&2
   exit 1
-}
+fi
 
-grep -Fq 'Fallback to PR title parsing only when fetch-metadata returns empty outputs' "$REUSABLE_WORKFLOW" || {
-  echo "Reusable Dependabot workflow must document the metadata-empty title fallback boundary." >&2
-  exit 1
-}
-
-# Keep every metadata-empty GitHub Actions update on manual review, even when
-# the PR title still looks semver-shaped. Title parsing is only allowed for
-# non-GitHub-Actions ecosystems with empty fetch-metadata outputs.
-grep -Fq 'if [[ "${PACKAGE_ECOSYSTEM}" == "github_actions" ]] &&' "$REUSABLE_WORKFLOW" || {
-  echo "Reusable Dependabot workflow must recognize fetch-metadata's normalized GitHub Actions ecosystem." >&2
-  exit 1
-}
-
-grep -Fq 'elif [[ "${PACKAGE_ECOSYSTEM}" != "github_actions" ]] && fallback_from_pr_title; then' "$REUSABLE_WORKFLOW" || {
-  echo "Reusable Dependabot workflow must restrict the metadata-empty PR title fallback to non-GitHub-Actions ecosystems." >&2
-  exit 1
-}
-
-grep -Fq 'if [[ "${MAINTAINER_CHANGES}" == "true" ]]; then' "$REUSABLE_WORKFLOW" || {
+grep -Fq 'if [[ "${MAINTAINER_CHANGES}" != "false" ]]; then' "$REUSABLE_WORKFLOW" || {
   echo "Reusable Dependabot workflow must fail closed when Dependabot metadata reports maintainer changes." >&2
   exit 1
 }

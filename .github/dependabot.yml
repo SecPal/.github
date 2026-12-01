@@ -3,7 +3,7 @@
 
 ---
 # Dependabot configuration for SecPal .github repository
-# Automatically creates PRs for ALL dependency updates (including Major versions)
+# Tracks dependency updates, including major versions where allowed.
 # Security updates are prioritized and checked daily in early morning hours
 version: 2
 updates:
@@ -14,35 +14,27 @@ updates:
       interval: "daily"
       time: "04:00"
       timezone: "Europe/Berlin"
+    # Let Dependabot update each SecPal component independently, including merge authority.
     groups:
-      # These refs intentionally track a branch commit rather than a release,
-      # so Dependabot cannot assign them a semantic update type. Give them a
-      # readable title while keeping them on the manual-review path.
-      shared-workflow-pins:
-        patterns:
-          - "SecPal/.github/.github/workflows/*"
-      # Keep each versioned action group semver-homogeneous. The reusable
-      # auto-merge workflow verifies the group, ecosystem, and every member's
-      # update type before trusting the classification.
       github-actions-patch:
         patterns:
           - "*"
         exclude-patterns:
-          - "SecPal/.github/.github/workflows/*"
+          - "SecPal/.github/*"
         update-types:
           - "patch"
       github-actions-minor:
         patterns:
           - "*"
         exclude-patterns:
-          - "SecPal/.github/.github/workflows/*"
+          - "SecPal/.github/*"
         update-types:
           - "minor"
       github-actions-major:
         patterns:
           - "*"
         exclude-patterns:
-          - "SecPal/.github/.github/workflows/*"
+          - "SecPal/.github/*"
         update-types:
           - "major"
     commit-message:
@@ -51,6 +43,85 @@ updates:
     labels:
       - "dependencies"
       - "github-actions"
+      - "dependabot"
+    open-pull-requests-limit: 10
+    rebase-strategy: "auto"
+    target-branch: "main"
+    pull-request-branch-name:
+      separator: "-"
+
+  # GitHub Actions - Composite action dependencies
+  - package-ecosystem: "github-actions"
+    directory: "/.github/actions/trivy-repository-scan"
+    schedule:
+      interval: "daily"
+      time: "04:00"
+      timezone: "Europe/Berlin"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "github-actions"
+      - "dependabot"
+    open-pull-requests-limit: 10
+    rebase-strategy: "auto"
+    target-branch: "main"
+    pull-request-branch-name:
+      separator: "-"
+
+  # npm - Governance tooling and lockfile
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "04:00"
+      timezone: "Europe/Berlin"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "javascript"
+      - "dependabot"
+    open-pull-requests-limit: 10
+    rebase-strategy: "auto"
+    target-branch: "main"
+    pull-request-branch-name:
+      separator: "-"
+
+  # pre-commit - Remote hook revisions
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "04:00"
+      timezone: "Europe/Berlin"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "dependabot"
+    open-pull-requests-limit: 10
+    rebase-strategy: "auto"
+    target-branch: "main"
+    pull-request-branch-name:
+      separator: "-"
+
+  # pip - Vulnerability policy tooling
+  - package-ecosystem: "pip"
+    directory: "/requirements"
+    schedule:
+      interval: "daily"
+      time: "04:00"
+      timezone: "Europe/Berlin"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "python"
       - "dependabot"
     open-pull-requests-limit: 10
     rebase-strategy: "auto"

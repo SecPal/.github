@@ -175,6 +175,15 @@ grep -qF 'instruction Markdown passes lint' "$valid_output"
 grep -qF 'instruction overlays include valid frontmatter' "$valid_output"
 grep -qF 'AGENTS.md stays under runtime discovery size limit' "$valid_output"
 
+# Instruction validation is independent of an unrelated target package manifest.
+malformed_package_repo="$workspace/unrelated-malformed-package"
+copy_valid_repo "$valid_repo" "$malformed_package_repo"
+mv "$malformed_package_repo/.github/instructions" \
+    "$malformed_package_repo/unused-instructions"
+printf '{"scripts": ' >"$malformed_package_repo/package.json"
+assert_passes "$malformed_package_repo" \
+    "$workspace/unrelated-malformed-package.output" frontend
+
 obsolete_agents_license_repo="$workspace/obsolete-agents-license"
 copy_valid_repo "$valid_repo" "$obsolete_agents_license_repo"
 sed -i \
@@ -369,14 +378,6 @@ GITHUB_REPOSITORY=SecPal/.github \
 grep -qF 'Repository Type: api' "$ambient_github_api_output"
 grep -qF 'All tests passed' "$ambient_github_api_output"
 
-api_named_guardguide_repo="$workspace/api-path-heuristic/GuardGuide"
-copy_valid_repo "$detected_api_repo" "$api_named_guardguide_repo"
-api_named_guardguide_output="$workspace/api-named-guardguide.output"
-bash "$VALIDATOR" "$api_named_guardguide_repo" \
-    >"$api_named_guardguide_output" 2>&1
-grep -qF 'Repository Type: api' "$api_named_guardguide_output"
-grep -qF 'All tests passed' "$api_named_guardguide_output"
-
 untrusted_api_manifest_repo="$workspace/untrusted-api-manifest"
 copy_valid_repo "$valid_repo" "$untrusted_api_manifest_repo"
 printf '{"name":"secpal/api"}\n' >"$untrusted_api_manifest_repo/composer.json"
@@ -417,21 +418,12 @@ non_api_override_output="$workspace/non-api-override.output"
 grep -qF 'Repository Type: frontend' "$non_api_override_output"
 grep -qF 'All tests passed' "$non_api_override_output"
 
-detected_guardguide_repo="$workspace/detected-guardguide"
-copy_valid_repo "$valid_repo" "$detected_guardguide_repo"
-printf '{"name":"secpal/guardguide"}\n' \
-    >"$detected_guardguide_repo/composer.json"
-detected_guardguide_output="$workspace/detected-guardguide.output"
-bash "$VALIDATOR" "$detected_guardguide_repo" \
-    >"$detected_guardguide_output" 2>&1
-grep -qF 'Repository Type: guardguide' "$detected_guardguide_output"
-
-detected_website_repo="$workspace/detected-guardguide-website"
+detected_website_repo="$workspace/detected-website"
 copy_valid_repo "$valid_repo" "$detected_website_repo"
-printf '{"name":"secpal/guardguide.de"}\n' \
+printf '{"name":"secpal/secpal.app"}\n' \
     >"$detected_website_repo/package.json"
 printf 'export default {};\n' >"$detected_website_repo/astro.config.mjs"
-detected_website_output="$workspace/detected-guardguide-website.output"
+detected_website_output="$workspace/detected-website.output"
 bash "$VALIDATOR" "$detected_website_repo" \
     >"$detected_website_output" 2>&1
 grep -qF 'Repository Type: website' "$detected_website_output"
@@ -626,6 +618,7 @@ installed_yaml_validator="$installed_yaml_root/scripts/validate-ai-instructions.
 installed_yaml_repo="$installed_yaml_root/repository"
 mkdir -p "$installed_yaml_root/scripts" "$installed_yaml_root/node_modules"
 cp "$VALIDATOR" "$installed_yaml_validator"
+ln -s "$REPO_ROOT/node_modules/markdown-it" "$installed_yaml_root/node_modules/markdown-it"
 cp -R "$REPO_ROOT/node_modules/js-yaml" "$installed_yaml_root/node_modules/js-yaml"
 cp -R "$REPO_ROOT/node_modules/argparse" "$installed_yaml_root/node_modules/argparse"
 copy_valid_repo "$valid_repo" "$installed_yaml_repo"
@@ -654,6 +647,8 @@ isolated_yaml_validator="$isolated_yaml_root/scripts/validate-ai-instructions.sh
 isolated_yaml_bin="$isolated_yaml_root/bin"
 isolated_yaml_repo="$isolated_yaml_root/repository"
 mkdir -p "$isolated_yaml_root/scripts" "$isolated_yaml_bin"
+mkdir -p "$isolated_yaml_root/node_modules"
+ln -s "$REPO_ROOT/node_modules/markdown-it" "$isolated_yaml_root/node_modules/markdown-it"
 cp "$VALIDATOR" "$isolated_yaml_validator"
 copy_valid_repo "$valid_repo" "$isolated_yaml_repo"
 for required_tool in bash dirname grep head find python3 wc node; do

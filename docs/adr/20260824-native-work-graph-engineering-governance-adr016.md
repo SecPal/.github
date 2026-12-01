@@ -3,7 +3,7 @@ SPDX-License-Identifier: CC0-1.0 -->
 
 # ADR-016: Native Work-Graph and Engineering Governance
 
-**Status:** Accepted
+**Status:** Accepted for native issue planning
 **Date:** 2026-08-24
 **Decision authority:** SecPal maintainers
 
@@ -17,15 +17,22 @@ Issue-first planning needs one durable, GitHub-native model rather than competin
 
 ## Binding decision
 
-GitHub-native parent/sub-issue relations are authoritative containment; native dependencies are the only hard blockers; native sibling order is preferred, non-blocking order. Nodes are Epics, Sub-Epics, and leaves. Epics and Sub-Epics receive no implementation PR. A leaf carries one independently reviewable contract and at most one primary delivery PR.
+GitHub Issues own current work and deferred follow-up. Milestones group
+release and roadmap intent, labels classify work, and ADRs record durable
+architecture decisions.
 
-`READY`, `ACTIVE`, `DONE`, execution claims, deterministic `NEXT`, and closure semantics are defined normatively by [the work-graph contract](../work-graph-contract.md). A dependency is satisfied only when its target is closed `completed`; superseded work closes `not planned` and does not satisfy it. Missing, cyclic, malformed, or unresolvable graph input fails closed. Markdown/body/project-board graphs are non-authoritative mirrors.
+[SecPal/secpal.app#485](https://github.com/SecPal/secpal.app/issues/485)
+superseded only the clause about publishing a curated roadmap on the company
+and product website. The website presents durable domain focus. Issues and
+milestones continue to hold internal product planning.
 
-## Invariants and boundaries
+GitHub-native parent/sub-issue relationships own containment. A native dependency
+blocks only the work that actually requires it. Native sibling order gives a
+preference, and assignment does not claim execution.
 
-- Assignment is not an execution claim.
-- Issue-first planning remains binding; a Project board is a mirror only.
-- Containment is neither ordering nor blocking.
+The [work-graph contract](../work-graph-contract.md) defines read-only resolution
+and completion semantics. GitHub pull requests, reviews, checks and protection
+rules own delivery.
 
 ## Consequences
 
@@ -36,4 +43,4 @@ or implementation convenience.
 
 ## Relationships
 
-Refines ADR-013; it does not supersede ADR-013. Source: [#668](https://github.com/SecPal/.github/issues/668), [#717](https://github.com/SecPal/.github/issues/717).
+Issue-first planning was accepted in [#354](https://github.com/SecPal/.github/issues/354). Its native relationships and engineering boundaries were refined in [#668](https://github.com/SecPal/.github/issues/668) and [#717](https://github.com/SecPal/.github/issues/717).
