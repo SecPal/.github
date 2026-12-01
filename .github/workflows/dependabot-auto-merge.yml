@@ -45,7 +45,7 @@ jobs:
     # Keep auto-merge decisions on the reviewed immutable workflow revision so
     # Dependabot PRs cannot execute unreviewed policy changes from the same PR.
     # yamllint disable rule:line-length
-    uses: SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml@90c74e57ce59da3e7b7c2678b59e41f21c656752 # v1.1.4
+    uses: SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml@ddfc0fcee8592eb4523f633e23daa7d329f77c6c # v1.1.5
     # yamllint enable rule:line-length
     with:
       # Phase 2: Verified PATCH and MINOR updates; Source Safety must be required
