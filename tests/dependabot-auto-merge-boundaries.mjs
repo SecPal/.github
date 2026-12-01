@@ -1590,7 +1590,14 @@ test("credentialed re-evaluation admits only a verified unchanged closure", asyn
   );
   assert.equal(await verifySource(fixture), "version-update:semver-patch");
 
-  for (const path of [workflow, policy, requirements, vex, "reviewed-vex/new.json"]) {
+  for (const path of [
+    workflow,
+    policy,
+    requirements,
+    vex,
+    "reviewed-vex/new.json",
+    "reviewed-vex/.json",
+  ]) {
     const changed = { ...fixture, upstream: structuredClone(fixture.upstream) };
     addSharedBlob(changed, path, "changed authority closure", newRef);
     assert.equal(

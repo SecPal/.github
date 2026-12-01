@@ -565,7 +565,7 @@ jobs:
                   for (const tree of [reviewed, ...revisions]) {
                     if (tree.has(reviewedVex) && tree.get(reviewedVex).mode !== '040000') return 'UNVERIFIABLE';
                     for (const name of tree.keys()) {
-                      if (/^reviewed-vex\/[^/]+\.json$/.test(name)) all.add(name);
+                      if (/^reviewed-vex\/[^/]*\.json$/.test(name)) all.add(name);
                     }
                   }
                 }
