@@ -90,6 +90,11 @@ grep -q '^  pull_request_target:$' "$CALLER_WORKFLOW" || {
   exit 1
 }
 
+grep -Fxq '  group: dependabot-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}' "$CALLER_WORKFLOW" || {
+  echo "Dependabot caller concurrency must isolate PR heads so an obsolete event cannot cancel current Source Safety." >&2
+  exit 1
+}
+
 if grep -q '^  pull_request:$' "$CALLER_WORKFLOW"; then
   echo "Dependabot caller workflow must not use the read-only pull_request token path." >&2
   exit 1
