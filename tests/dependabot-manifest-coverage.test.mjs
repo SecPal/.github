@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VALIDATOR = path.join(ROOT, "scripts", "secpal-dependabot-manifest-coverage.mjs");
 const CATALOG = path.join(ROOT, "policies", "dependabot-manifest-catalog-v1.json");
+const { reviewed_on: catalogReviewDate, expires_on: catalogExpiryDate } = JSON.parse(
+  readFileSync(CATALOG, "utf8")
+);
 
 function repository(files) {
   const root = mkdtempSync(path.join(tmpdir(), "dependabot-coverage-"));
@@ -37,7 +40,7 @@ function run(root, assertion = "coverage", extra = []) {
       "--repository",
       "SecPal/example",
       "--as-of",
-      "2026-09-02",
+      catalogReviewDate,
       "--format",
       "json",
       ...extra,
@@ -59,7 +62,7 @@ function runText(root, assertion = "coverage", extra = []) {
       "--repository",
       "SecPal/example",
       "--as-of",
-      "2026-09-02",
+      catalogReviewDate,
       "--format",
       "text",
       ...extra,
@@ -125,7 +128,7 @@ updates:
       "--repository",
       "SecPal/example",
       "--as-of",
-      "2026-09-02",
+      catalogReviewDate,
       "--format",
       "json",
     ],
@@ -143,6 +146,55 @@ updates:
       status: "COVERED",
     },
   ]);
+});
+
+test("APM coverage follows the exact apm.yml manifest and its directory", () => {
+  const config = (directory) => `version: 2
+updates:
+  - package-ecosystem: apm
+    directory: ${directory}
+    ${DAILY}
+`;
+  for (const [directory, status] of [
+    ["/tooling", "COVERED"],
+    ["/", "UNCOVERED"],
+  ]) {
+    const root = repository({
+      "tooling/apm.yml": "dependencies: {}\n",
+      "tooling/apm.lock.yaml": "apm_version: 0.1.0\n",
+      "tooling/apm.yaml": "dependencies: {}\n",
+      ".github/dependabot.yml": config(directory),
+    });
+    const { report } = run(root);
+    assert.deepEqual(
+      report.manifests.map(({ manifest_path, expected_ecosystem, status }) => [
+        manifest_path,
+        expected_ecosystem,
+        status,
+      ]),
+      [["tooling/apm.yml", "apm", status]]
+    );
+  }
+});
+
+test("legacy Bun binary lockfiles remain an unsupported manifest candidate", () => {
+  const root = repository({
+    "package.json": '{"packageManager":"bun@1.3.0"}',
+    "bun.lockb": "legacy binary lockfile fixture",
+    ".github/dependabot.yml": `version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    ${DAILY}
+`,
+  });
+  const { report } = run(root);
+  assert.ok(
+    report.diagnostics.some(
+      ({ code, manifest_path }) =>
+        code === "UNCLASSIFIED_MANIFEST_CANDIDATE" && manifest_path === "bun.lockb"
+    )
+  );
 });
 
 test("the current SecPal ecosystems and manifest forms are data-driven", () => {
@@ -478,9 +530,12 @@ test("unknown manifest candidates and stale knowledge fail closed", () => {
       "dependency-manifest.future",
     ]
   );
-  const stale = run(root, "coverage", ["--as-of", "2026-12-02"]);
+  const day = 86_400_000;
+  const afterExpiry = new Date(Date.parse(catalogExpiryDate) + day).toISOString().slice(0, 10);
+  const beforeReview = new Date(Date.parse(catalogReviewDate) - day).toISOString().slice(0, 10);
+  const stale = run(root, "coverage", ["--as-of", afterExpiry]);
   assert.ok(stale.report.diagnostics.some((item) => item.code === "CATALOG_STALE"));
-  const premature = run(root, "coverage", ["--as-of", "2026-09-01"]);
+  const premature = run(root, "coverage", ["--as-of", beforeReview]);
   assert.ok(premature.report.diagnostics.some((item) => item.code === "CATALOG_NOT_YET_REVIEWED"));
 });
 

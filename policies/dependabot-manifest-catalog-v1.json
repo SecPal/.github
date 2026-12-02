@@ -1,12 +1,13 @@
 {
   "schema": "secpal-dependabot-manifest-catalog/v1",
-  "policy_version": "2026-09-02.4",
-  "reviewed_on": "2026-09-02",
-  "expires_on": "2026-12-01",
+  "policy_version": "2026-12-02.1",
+  "reviewed_on": "2026-12-02",
+  "expires_on": "2027-03-02",
   "upstream": {
-    "dependabot_core_commit": "eb6370bc47da4ab268ae36d2af8ccc27a3c98a4e",
+    "dependabot_core_commit": "7f02551badd72bf70ac844bbe8aee9de3e3fbab0",
     "dependabot_core_repository": "https://github.com/dependabot/dependabot-core",
     "dependabot_core_source_paths": [
+      "apm/lib/dependabot/apm/file_fetcher.rb",
       "bazel/lib/dependabot/bazel/file_fetcher.rb",
       "bun/lib/dependabot/bun/file_fetcher.rb",
       "bundler/lib/dependabot/bundler/file_fetcher.rb",
@@ -50,6 +51,7 @@
     "github_options_reference": "https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference"
   },
   "supported_config_ecosystems": [
+    "apm",
     "bazel",
     "bun",
     "bundler",
@@ -89,6 +91,10 @@
     "exclude_paths": ["common/lib/dependabot/file_filtering.rb"]
   },
   "discovery_dispositions": {
+    "apm": {
+      "mode": "DIRECT_MANIFEST_RULES",
+      "source_paths": ["apm/lib/dependabot/apm/file_fetcher.rb"]
+    },
     "bazel": {
       "mode": "DIRECT_MANIFEST_RULES",
       "source_paths": ["bazel/lib/dependabot/bazel/file_fetcher.rb"]
@@ -235,6 +241,13 @@
     }
   },
   "manifest_rules": [
+    {
+      "id": "apm",
+      "ecosystem": "apm",
+      "path_regex": "(^|/)apm\\.yml$",
+      "coverage_directory": "parent",
+      "source_paths": ["apm/lib/dependabot/apm/file_fetcher.rb"]
+    },
     {
       "id": "bazel",
       "ecosystem": "bazel",
@@ -498,6 +511,11 @@
     }
   ],
   "candidate_rules": [
+    {
+      "id": "bun-legacy-lockfile",
+      "path_regex": "(^|/)bun\\.lockb$",
+      "source_paths": ["bun/lib/dependabot/bun/file_fetcher.rb"]
+    },
     {
       "id": "dependency-named-file",
       "path_regex": "(^|/)(deps|dependencies|dependency-manifest|package-manifest)([._-][^/]*)?$",
