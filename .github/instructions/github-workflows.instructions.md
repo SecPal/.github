@@ -73,6 +73,11 @@ validation fixtures.
 - A Dependabot auto-merge caller may use pull_request_target for its explicitly
   scoped write token only when it executes immutable reviewed code and never
   checks out or runs pull-request-controlled content.
+- Scope Dependabot auto-merge cancellation to the PR number and
+  `github.event.pull_request.head.sha`. GitHub can process events out of order,
+  so a PR-wide group lets an obsolete event cancel the current head's required
+  Source Safety check before it starts. The verifier still checks the live PR
+  against the event head.
 - Keep the `github-actions` ecosystem configured for the workflow root (`/`) so
   pinned actions in `.github/workflows` remain covered.
 - Do not automatically merge major updates. Preserve the repository's explicit
