@@ -74,13 +74,21 @@ exception, or repository-controlled policy. A consumer change therefore cannot
 self-exempt a candidate, and directory names such as `assets`, `generated`, or
 `build` grant no suppression.
 
-The current catalog was reviewed on 2026-09-02 against:
+The current catalog was reviewed on 2026-12-02 against:
 
 - GitHub's [supported ecosystems reference](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories);
 - GitHub's [Dependabot options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference);
-- Dependabot Core commit
-  [`eb6370bc47da4ab268ae36d2af8ccc27a3c98a4e`](https://github.com/dependabot/dependabot-core/tree/eb6370bc47da4ab268ae36d2af8ccc27a3c98a4e),
+- Dependabot Core v0.407.0 at commit
+  [`7f02551badd72bf70ac844bbe8aee9de3e3fbab0`](https://github.com/dependabot/dependabot-core/tree/7f02551badd72bf70ac844bbe8aee9de3e3fbab0),
   specifically the cataloged file-fetcher and shared behavior sources.
+
+APM coverage follows `apm.yml` at its update root. The optional
+`apm.lock.yaml` belongs to that manifest. Legacy Bun binary lockfiles remain
+unclassified candidates because the Bun updater fetches the text `bun.lock`.
+Gradle's newer version catalog, lockfile, and plugin inputs accompany the
+selected build. GitHub Actions relocking inputs accompany the selected workflow
+or composite action. These fetched support files do not select separate
+Dependabot update directories.
 
 The catalog's `upstream.dependabot_core_source_paths` array records every exact
 source inspected at that commit. Every executable manifest rule carries its
@@ -111,6 +119,11 @@ The future-support invariant has three independent fail-closed controls:
 3. Every catalog has a fixed expiry. Runs after that date report
    `CATALOG_STALE` until a reviewer compares the catalog with current upstream
    sources, updates its provenance and rules, and sets a new bounded expiry.
+
+Review `expires_on` during regular dependency maintenance with time for the
+upstream review, immutable shared release, and protected consumer adoption.
+Dependabot discovers published shared releases for consumers. The catalog
+review and release are maintainer work.
 
 This makes unknown support bounded rather than silently accepted forever. A
 candidate must be classified in the central catalog or removed; a manifest
