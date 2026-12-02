@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,8 +17,11 @@ const { reviewed_on: catalogReviewDate, expires_on: catalogExpiryDate } = JSON.p
   readFileSync(CATALOG, "utf8")
 );
 
+const fixtures = mkdtempSync(path.join(tmpdir(), "dependabot-coverage-"));
+test.after(() => rmSync(fixtures, { recursive: true, force: true }));
+
 function repository(files) {
-  const root = mkdtempSync(path.join(tmpdir(), "dependabot-coverage-"));
+  const root = mkdtempSync(path.join(fixtures, "repo-"));
   execFileSync("git", ["init", "--quiet", root]);
   for (const [name, content] of Object.entries(files)) {
     const target = path.join(root, name);
@@ -601,7 +604,7 @@ test("known SPDX dependency inventory is not a manifest candidate", () => {
 });
 
 test("tracked manifest symlinks fail closed", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "dependabot-coverage-"));
+  const root = mkdtempSync(path.join(fixtures, "repo-"));
   execFileSync("git", ["init", "--quiet", root]);
   mkdirSync(path.join(root, ".github"), { recursive: true });
   writeFileSync(path.join(root, ".github/dependabot.yml"), "version: 2\nupdates: []\n");
