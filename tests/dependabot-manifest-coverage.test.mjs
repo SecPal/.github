@@ -155,15 +155,16 @@ updates:
     directory: ${directory}
     ${DAILY}
 `;
-  for (const [directory, status] of [
-    ["/tooling", "COVERED"],
-    ["/", "UNCOVERED"],
+  for (const [directory, companion, status] of [
+    ["/tooling", {}, "COVERED"],
+    ["/tooling", { "tooling/apm.lock.yaml": "apm_version: 0.1.0\n" }, "COVERED"],
+    ["/", {}, "UNCOVERED"],
   ]) {
     const root = repository({
       "tooling/apm.yml": "dependencies: {}\n",
-      "tooling/apm.lock.yaml": "apm_version: 0.1.0\n",
       "tooling/apm.yaml": "dependencies: {}\n",
       ".github/dependabot.yml": config(directory),
+      ...companion,
     });
     const { report } = run(root);
     assert.deepEqual(
