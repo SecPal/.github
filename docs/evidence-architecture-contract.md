@@ -12,14 +12,6 @@ validators, conformance harnesses, migration/check tooling, and other code that
 observes or grades external systems. Repository baselines may add stricter
 stack-specific rules but MUST NOT weaken this contract.
 
-This contract exists because the same structural failure class recurred in
-SecPal cloud conformance after it had already been identified in the historical
-Debian evidence work: a large collector combined observation, representation
-normalization, provenance checks, admission, and document assembly; semantic
-rules were independently restated across multiple boundaries; repository-authored
-fixtures encoded the implementation's own assumptions; and real-system failures
-collapsed into broad phases that did not identify the failed operation.
-
 ## 1. Evidence Pipeline Responsibilities
 
 An evidence or external-system validation pipeline MUST make these responsibilities
