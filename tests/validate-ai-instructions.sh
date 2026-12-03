@@ -187,14 +187,14 @@ assert_passes "$malformed_package_repo" \
 obsolete_agents_license_repo="$workspace/obsolete-agents-license"
 copy_valid_repo "$valid_repo" "$obsolete_agents_license_repo"
 sed -i \
-    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution/' \
+    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0/' \
     "$obsolete_agents_license_repo/AGENTS.md"
 assert_fails_with "$obsolete_agents_license_repo" 'AGENTS.md has REUSE license'
 
 obsolete_copilot_license_repo="$workspace/obsolete-copilot-license"
 copy_valid_repo "$valid_repo" "$obsolete_copilot_license_repo"
 sed -i \
-    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution/' \
+    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0/' \
     "$obsolete_copilot_license_repo/.github/copilot-instructions.md"
 assert_fails_with "$obsolete_copilot_license_repo" \
     'copilot-instructions.md has REUSE license'
@@ -206,7 +206,7 @@ printf '%s\n' \
     'SPDX-License''-Identifier: AGPL-3.0-or-later' \
     >"$obsolete_inline_with_valid_sidecar_repo/.github/copilot-instructions.md.license"
 sed -i \
-    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution/' \
+    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0/' \
     "$obsolete_inline_with_valid_sidecar_repo/.github/copilot-instructions.md"
 assert_fails_with "$obsolete_inline_with_valid_sidecar_repo" \
     'copilot-instructions.md has REUSE license'
@@ -214,7 +214,7 @@ assert_fails_with "$obsolete_inline_with_valid_sidecar_repo" \
 obsolete_overlay_license_repo="$workspace/obsolete-overlay-license"
 copy_valid_repo "$valid_repo" "$obsolete_overlay_license_repo"
 sed -i \
-    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution/' \
+    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0/' \
     "$obsolete_overlay_license_repo/.github/instructions/example.instructions.md"
 assert_fails_with "$obsolete_overlay_license_repo" \
     '.github/instructions/example.instructions.md has REUSE license'
@@ -232,7 +232,7 @@ assert_output_contains "$migrated_deployment_output" 'All tests passed'
 obsolete_deployment_repo="$workspace/obsolete-deployment"
 copy_valid_repo "$migrated_deployment_repo" "$obsolete_deployment_repo"
 sed -i \
-    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution/' \
+    's/SPDX-License''-Identifier: AGPL-3.0-or-later/SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0/' \
     "$obsolete_deployment_repo/AGENTS.md"
 obsolete_deployment_output="$workspace/obsolete-deployment.output"
 set +e
@@ -253,14 +253,14 @@ assert_output_contains "$obsolete_deployment_output" \
 duplicate_agents_license_repo="$workspace/duplicate-agents-license"
 copy_valid_repo "$valid_repo" "$duplicate_agents_license_repo"
 sed -i \
-    '/SPDX-License''-Identifier: AGPL-3.0-or-later/aSPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution' \
+    '/SPDX-License''-Identifier: AGPL-3.0-or-later/aSPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0' \
     "$duplicate_agents_license_repo/AGENTS.md"
 assert_fails_with "$duplicate_agents_license_repo" 'AGENTS.md has REUSE license'
 
 late_duplicate_agents_license_repo="$workspace/late-duplicate-agents-license"
 copy_valid_repo "$valid_repo" "$late_duplicate_agents_license_repo"
 printf '%s\n' \
-    '<!-- SPDX-License''-Identifier: AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution -->' \
+    '<!-- SPDX-License''-Identifier: AGPL-3.0-or-later AND CC-BY-4.0 -->' \
     >>"$late_duplicate_agents_license_repo/AGENTS.md"
 assert_fails_with "$late_duplicate_agents_license_repo" \
     'AGENTS.md has REUSE license'

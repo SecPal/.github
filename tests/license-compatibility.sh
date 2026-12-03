@@ -23,7 +23,6 @@ README_FILE="$REPO_ROOT/README.md"
 LEGAL_COMPLIANCE="$REPO_ROOT/docs/legal-compliance.md"
 CLA_SETUP="$REPO_ROOT/.github/CLA_SETUP.md"
 LICENSE_WHITELIST="$REPO_ROOT/.github/license-whitelist.txt"
-RETIRED_SECPAL_ATTRIBUTION_LICENSE="$REPO_ROOT/LICENSES/LicenseRef-SecPal-Attribution.txt"
 TAILWIND_PLUS_SHA256="f34dfb2ffa166cb60cf0aa4b9cedca33ab8caee1438ef81e14399e24bdadac3c"
 
 failures=()
@@ -110,9 +109,7 @@ plain_agpl_governance_case() {
   local label="$1"
   local active_guidance_file
   local agpl_guidance_file
-  local retired_wording
   local spdx_identifier_prefix
-  local workflow_path
 
   spdx_identifier_prefix="SPDX-License"
   spdx_identifier_prefix="${spdx_identifier_prefix}-Identifier:"
@@ -132,21 +129,6 @@ plain_agpl_governance_case() {
       continue
     fi
 
-    for retired_wording in 'LicenseRef-SecPal-Attribution' 'Based on SecPal'; do
-      if grep -qF "$retired_wording" "$active_guidance_file"; then
-        failures+=("FAIL [$label]: $(basename "$active_guidance_file") still contains retired wording: $retired_wording")
-      fi
-    done
-  done
-
-  if [ -e "$RETIRED_SECPAL_ATTRIBUTION_LICENSE" ]; then
-    failures+=("FAIL [$label]: retired SecPal attribution LicenseRef text still exists")
-  fi
-
-  for workflow_path in "$REUSABLE_WORKFLOW" "$LOCAL_WORKFLOW"; do
-    if grep -qF 'LicenseRef-SecPal-Attribution' "$workflow_path"; then
-      failures+=("FAIL [$label]: $(basename "$workflow_path") still permits the retired SecPal attribution LicenseRef")
-    fi
   done
 
   for agpl_guidance_file in "$LICENSING_POLICY" "$README_FILE" "$CONTRIBUTING_GUIDE"; do
@@ -169,17 +151,6 @@ plain_agpl_governance_case() {
     failures+=("FAIL [$label]: official SecPal footer branding was not preserved")
   fi
 
-  if [ -r "$LICENSING_POLICY" ]; then
-    for migration_issue in \
-      'https://github.com/SecPal/api/issues/1425' \
-      'https://github.com/SecPal/frontend/issues/1680' \
-      'https://github.com/SecPal/android/issues/593' \
-      'https://github.com/SecPal/deployment/issues/45'; do
-      if ! grep -qF "$migration_issue" "$LICENSING_POLICY"; then
-        failures+=("FAIL [$label]: licensing policy is missing repository migration tracker $migration_issue")
-      fi
-    done
-  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -419,18 +390,18 @@ LicenseInfoInFile: LicenseRef-TailwindPlus
 EOF
 }
 
-build_retired_secpal_attribution_fixture() {
+build_unapproved_custom_license_fixture() {
   local repo_dir="$1"
   mkdir -p "$repo_dir/docs"
 
   write_spdx_fixture \
-    "$repo_dir/docs/retired.md" \
-    "AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution"
+    "$repo_dir/docs/guide.md" \
+    "AGPL-3.0-or-later AND LicenseRef-Unapproved"
 
   cat <<'EOF' > "$repo_dir/reuse.spdx"
-FileName: ./docs/retired.md
+FileName: ./docs/guide.md
 LicenseInfoInFile: AGPL-3.0-or-later
-LicenseInfoInFile: LicenseRef-SecPal-Attribution
+LicenseInfoInFile: LicenseRef-Unapproved
 EOF
 }
 
@@ -590,7 +561,6 @@ positive_case "MIT accepted"                      "MIT"
 positive_case "Apache-2.0 accepted"               "Apache-2.0"
 positive_case "OFL-1.1 accepted"                  "OFL-1.1"
 positive_case "LicenseRef-TailwindPlus accepted"  "LicenseRef-TailwindPlus"
-negative_case "retired SecPal attribution LicenseRef rejected" "LicenseRef-SecPal-Attribution"
 
 # ODbL-1.0 must be in the allowlist (OpenPLZ geo-data and similar datasets).
 positive_case "ODbL-1.0 accepted for data files" "ODbL-1.0"
@@ -607,7 +577,7 @@ plain_agpl_governance_case "central governance uses plain AGPL"
 missing_guidance_files_case "missing governance inputs are reported"
 custom_license_ref_guard_case "custom license reference guards cover both workflow files"
 positive_guard_case "compliant custom-license fixtures stay accepted" build_valid_custom_license_fixture
-negative_guard_case "retired SecPal attribution metadata is rejected" build_retired_secpal_attribution_fixture
+negative_guard_case "unapproved custom-license metadata is rejected" build_unapproved_custom_license_fixture
 negative_guard_case "path substrings cannot satisfy AGPL SPDX pairing" build_path_leak_fixture
 negative_guard_case "REUSE.toml metadata must keep custom-license AGPL pairing per file" build_reuse_toml_pairing_fixture
 negative_guard_case "DEP5 metadata must keep custom-license AGPL pairing per file" build_dep5_pairing_fixture

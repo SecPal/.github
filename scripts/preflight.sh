@@ -30,7 +30,7 @@ run_postgresql_18_baseline_governance() {
   python3 tests/postgresql-18-baseline-governance.py || {
     echo "" >&2
     echo "❌ PostgreSQL 18 baseline governance regression test failed!" >&2
-    echo "Keep PostgreSQL 18 as the active SecPal baseline without a legacy compatibility matrix." >&2
+    echo "Check the current PostgreSQL 18 baseline and Managed host contracts." >&2
     return 1
   }
 }

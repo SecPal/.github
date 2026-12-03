@@ -110,12 +110,10 @@ strict plain-AGPL baseline as other migrated managed repositories.
 - managed runtime and review baselines require plain `AGPL-3.0-or-later`, the
   API baseline requires its intentional `CC0-1.0`, and focused overlays retain
   exact `AGPL-3.0-or-later`, `Apache-2.0`, `CC0-1.0`, and `MIT` support;
-- the obsolete expression
-  `AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution`, duplicate identifiers,
-  and a wrong repository-baseline license fail;
-- the migrated `SecPal/deployment` identity accepts plain-AGPL runtime and
-  review instructions, is reported explicitly, and rejects the obsolete
-  attribution expression;
+- additional license terms, duplicate identifiers, and a wrong
+  repository-baseline license fail;
+- the `SecPal/deployment` identity accepts plain-AGPL runtime and review
+  instructions under its exact repository policy;
 - API, frontend-with-Composer, and Astro fixtures exercise trusted repository
   identity and path-local detection so ambient identity and misleading
   manifests cannot select another repository's licensing policy;
