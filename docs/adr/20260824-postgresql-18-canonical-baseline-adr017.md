@@ -11,11 +11,8 @@ SPDX-License-Identifier: CC0-1.0 -->
 adopted during the August 2026 rebaseline. 2026-08-24 is the durable ADR record
 date, not an assertion that this PR first made those decisions.
 
-The 2026-11-19 Managed refinement under
-[#1347](https://github.com/SecPal/.github/issues/1347) changes infrastructure
-placement and supply qualification while preserving the PostgreSQL 18 and
-authority contracts. Historical host-native qualification does not qualify the
-container path.
+Managed PostgreSQL requires independent qualification of the container
+deployment path before Workload Activation.
 
 ## Context
 

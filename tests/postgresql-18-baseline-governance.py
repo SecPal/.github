@@ -34,6 +34,7 @@ class PostgreSQL18BaselineGovernanceTest(unittest.TestCase):
             "relational constraints",
             "transactional integrity",
             "independently qualified infrastructure containers",
+            "independent qualification of the container deployment path before Workload Activation",
             "persistent state outside container writable layers",
             "sslmode=verify-full",
             "SCRAM-SHA-256",
