@@ -19,13 +19,5 @@ When a change depends on live configuration or an external service, verify that
 behavior in the appropriate environment. A documentation change or green unit
 test does not establish production qualification.
 
-For an optional read-only comparison of historical checklist mirrors:
-
-```bash
-bash scripts/audit-closed-epics.sh --org SecPal --repo .github
-```
-
-The report grants no delivery or mutation authority.
-
 See [native delivery](work-graph-contract.md), [planning](planning.md) and
 [contributor guidance](../CONTRIBUTING.md).

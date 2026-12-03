@@ -50,8 +50,8 @@ Product requirements include traceable operational records, auditable
 corrections, and authorized presentation of relevant evidence to the
 competent authority. Where a workflow requires evidence of chronology and
 integrity, document which records are covered and how to verify them.
-[ADR-010](adr/20251221-activity-logging-audit-trail-strategy.md) covers the
-application audit trail. Audit evidence alone does not qualify the Guard Book
+The [audit and retention contract](adr/20260720-tenant-identity-access-model-adr014.md#audit-data-protection-and-retention-boundaries)
+covers the application audit trail. Audit evidence alone does not qualify the Guard Book
 or any retention, archival, or export procedure.
 
 The tenant and access decision retains the BWR identifiers, status, reporting

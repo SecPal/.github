@@ -13,16 +13,7 @@ SPDX-License-Identifier: CC0-1.0
 
 **Decision date:** 2026-07-20
 
-**Scope:** Cross-repository functional and technical baseline for the subsequent redesign
-
-**Partially supersedes:**
-
-- [ADR-004](20251108-rbac-spatie-temporal-extension.md)
-- [ADR-005](20251111-rbac-design-decisions.md)
-- [ADR-010](20251221-activity-logging-audit-trail-strategy.md)
-- [ADR-011](20251227-simplify-management-level-to-integer-field-adr011.md)
-
-This ADR was accepted after functional and architectural review by the SecPal Product and Domain Owner.
+**Scope:** Cross-repository identity, membership, access and tenant-data boundaries
 
 [ADR-025](20261002-employment-time-absence-compensation-adr025.md) owns current
 employment periods, effective employment terms, and working time, absence,
@@ -31,20 +22,6 @@ User identity, personnel records, establishment history, membership and access,
 tenant integrity, encryption, retention, and identity lifecycle.
 [ADR-015](20260720-global-identity-key-security-adr015.md) owns Global Identity Key
 security.
-
-## Context and problem statement
-
-SecPal is at version 0.x and has neither production data nor compatibility requirements. The redesign therefore establishes a clean baseline using:
-
-```bash
-php artisan migrate:fresh --seed
-```
-
-Existing-installation data migration, transitional tables, dual writes, deprecated aliases, and compatibility endpoints are explicitly excluded. Deprecated code will be removed without replacement in later implementation changes.
-
-The current state conflates global identity, tenant assignment, key ownership, employment status, and access. `app/Models/User.php` binds a user to `tenant_id`; `app/Http/Middleware/InjectTenantId.php` derives context from it; `app/Http/Middleware/SetTenant.php` also accepts a route value or `X-Tenant`. Functional foreign keys currently point to `tenant_keys`, and `app/Casts/EncryptedWithDek.php` resolves `TenantKey::findOrFail($attributes['tenant_id'])`. This incorrectly treats a cryptographic key container as the company itself. `LegalEntity`, `OrganizationalUnit`, its closure table, and `UserInternalOrganizationalScope` add further layers that conflict with the target model.
-
-The supersession classifications above identify which earlier decisions this baseline replaces completely and which remain valid only in part.
 
 ## Binding domain boundaries
 
@@ -146,7 +123,7 @@ Every switch validates the target, invalidates the old context, and clears tenan
 
 ## Permission, scope, validity, and delegation
 
-All functional roles and permissions are Tenant-specific and assigned exclusively to a TenantMembership. Assignments may be current, future, time-limited, revoked, or expired. Authorization always combines:
+Functional roles are database-backed permission bundles. Every role in a Tenant follows the same rules for modification and deletion. Direct permissions can be granted independently of roles. All functional roles and permissions are Tenant-specific and assigned exclusively to a TenantMembership. Assignments may be current, future, indefinite, time-limited, revoked, or expired. Authorization denies by default and always combines:
 
 - **Permission:** Which action is allowed?
 - **Scope:** Which data or resources does the action apply to?
@@ -239,7 +216,9 @@ The removal does not automatically remove the BWR ID, BWR status, manual-notific
 
 Retention is modeled per document/data category, at minimum with `retention_class`, `retention_until`, `legal_basis`, and optionally `legal_hold_until`. No single retention period may delete an entire personnel record indiscriminately. Detailed legal retention periods must be separately validated as compliance requirements; this ADR defines none.
 
-Audit records Tenant switches, invitations, rights grants/revocations, membership state changes, User deletion, key operations, and termination-workflow state transitions without unnecessarily duplicating sensitive content. Records reference actors and objects, not plaintext secrets, decrypted values, or complete personnel documents.
+Audit coverage includes critical business-data access and changes, authentication and failed attempts, applicable emergency access, reports and exports, Tenant switches, invitations, rights grants and revocations, membership state changes, User deletion, key operations, and termination-workflow state transitions. Reading audit records requires an active TenantMembership and effective permission, scope, and validity.
+
+Apply retention by record category and preserve only the evidence needed for the applicable purpose. Integrity must remain tamper-evident across authorized archival and deletion, with independently verifiable external evidence. Records reference actors and objects without copying plaintext secrets, decrypted values, or complete personnel documents. See the [API audit and verification procedures](https://github.com/SecPal/api/blob/main/docs/ACTIVITY_LOGGING_ADMIN_GUIDE.md).
 
 ## Domain overview
 
@@ -395,65 +374,7 @@ Negative consequences are new Tenant and membership context infrastructure, a se
 - Retaining the BWR CSV/XML export through deprecated endpoints or compatibility responses.
 - Backward-compatibility layers, transitional tables, dual writes, and deprecated aliases.
 
-## Cross-repository impact inventory
-
-### `SecPal/api`
-
-- **Tenant/key split:** Introduce a functional Tenant model/table; change all functional `tenant_id` foreign keys to `tenants.id`; change TenantKey to a 1:1 key container with unique `tenant_keys.tenant_id`; remove every `TenantKey::find(tenant_id)` assumption. `app/Models/TenantKey.php`, Tenant factories, seeders, provisioning commands, key commands, migrations, and tenant-isolation tests are affected.
-- **Identity/membership/context:** `app/Models/User.php`, `routes/api.php`, `app/Http/Middleware/InjectTenantId.php`, `SetTenant.php`, and `AuthController.php` move to global User plus membership context. `/tenants/{tenant}` and `X-Tenant` context resolution are removed. New components include TenantMembership, priority-based membership-state evaluation, retained `ended` history with minimization/pseudonymization, Invitation, Access Assignment/scope targets, lifecycle locking, and session/Sanctum/device membership context.
-- **Authorization:** `app/Policies/*`, `RoleController.php`, `Api/V1/UserPermissionController.php`, `TemporalRoleUser.php`, `CustomerAssignment.php`, `SiteAssignment.php`, and `config/permission.php` must authorize only active memberships and effective permission/scope/validity combinations. Tests must cover state priority, basis loss during suspension, planned onboarding transitions, ended-history denial, empty/expired/revoked grants, invalid or cross-Tenant targets, `linked_employee`, delegation ceilings, and cache invalidation.
-- **Employee/contracts/establishments:** Keep Employee as the personnel record under ADR-025. Deliver employment periods and effective terms under that ADR. Preserve agreement/document evidence, establishment history, non-overlap, current assignment, and future scheduling.
-- **Deprecated legal/hierarchy code:** Remove `LegalEntity.php`, `OrganizationalUnit.php`, `OrganizationalUnitClosure.php`, `UserInternalOrganizationalScope.php`, their migrations/factories/seeders/requests/resources/policies/controllers/routes/tests, `OrganizationalUnitAccessService.php`, `OrganizationalScopeEntitlementService.php`, `CheckOrganizationalScope.php`, and `AssignableOrganizationalUnit.php`. Remove every `legal_entity_id`. No replacement hierarchy is introduced.
-- **Site assignment service:** Do not delete `app/Services/OrganizationalUnitAssignmentService.php` wholesale. Analyze its Site/SiteAssignment validity and coverage logic, remove actual OrganizationalUnit and `legal_entity_id` dependencies, and rename or move retained behavior into an appropriate Site-assignment or Site-access service.
-- **Encryption to retain and adapt:** Keep `app/Casts/EncryptedWithDek.php`, existing encrypted Employee and EmployeeAddress fields, Tenant-specific blind-index logic, existing key-rotation mechanisms, `app/Services/EmployeeDocumentStorageService.php`, and `app/Services/OnboardingSubmissionFileStorageService.php`. Resolve keys through `Tenant → TenantKey`; never call `TenantKey::find(tenant_id)`.
-- **Encryption to review and improve:** `app/Models/OnboardingFormSubmission.php` currently uses Laravel `encrypted:array` for `form_data`, which does not establish a Tenant-specific key boundary. Move it to Tenant-specific encryption. Review sensitive Employee and other JSON/array fields; insurance, contact, financial, health, and security fields; file metadata for unnecessary plaintext; export and temporary paths; and all new contract, termination, and personnel-record documents.
-- **Global identity encryption:** Add `users.email_enc` and globally unique `users.email_idx`, normalization and lookup services, and a separate Global Identity Key boundary. Implement the key hierarchy and operational controls under ADR-015.
-- **BWR export removal:** Delete `app/Services/BewacherregisterExportService.php`, `app/Exceptions/BewacherregisterExportNotReadyException.php`, `app/Http/Requests/ExportEmployeeBwrRequest.php`, export/download methods in `app/Http/Controllers/Api/V1/EmployeeController.php`, routes in `routes/api.php`, related permissions, `tests/Unit/Services/BewacherregisterExportServiceTest.php`, other export/download feature tests, OpenAPI contracts, and README/compliance/translation text. Preserve and reassess BWR ID, status, manual-reporting dates, authority decisions, state changes, compliance checks, and documented manual processing.
-- **Lifecycle/audit/retention:** Centralize Tenant-spanning basis checks, credential revocation, invitation locking, priority-based membership state, document visibility, retention classification, legal hold, historical membership minimization/pseudonymization, nullable or equivalent tombstoned historical User links, and audit redaction. Ended history does not preserve a User and is not cascade-deleted with one. Employee records and retained documents survive User deletion.
-- **High-risk tests:** Replace `tests/Feature/SetTenantMiddlewareTest.php`, `InjectTenantIdMiddlewareTest.php`, `UserTenantRelationshipTest.php`, LegalEntity/OrganizationalUnit tests, `RoleApiTest.php`, `UserPermissionAssignmentApiTest.php`, `TemporalRoleUserTest.php`, Employee lifecycle, employment basis scheduling, membership-state priority, ended-history deletion, key-resolution, encryption, invitation-concurrency, credential-revocation, file-ciphertext, and cross-Tenant tests. Existing behavior tests are replaced as a breaking baseline, not carried through aliases.
-
-### `SecPal/contracts`
-
-- `docs/openapi.yaml` currently describes `tenant_id`, `legal_entity_id`, Organizational Units, User roles/permissions, BWR file export, and legacy Employee/Customer/Site assignments. Remove obsolete schemas and endpoints without aliases.
-- Add contracts for the prioritized membership states, active-only selection/switching, historical ended-record semantics, invitation acceptance, effective time-bound Access Grants with multiple targets, `linked_employee`, the periods and effective terms defined by ADR-025, establishment history, document visibility, and termination states.
-- Never expose encrypted storage fields, blind-index fields, key identifiers, or decrypted values beyond explicitly authorized resource fields. Document equality-search capabilities and unsupported search behavior where relevant.
-- Update `scripts/check-domain-contracts.mjs`, `scripts/check-openapi-verified-endpoints.mjs`, and their tests for the breaking baseline.
-
-### `SecPal/frontend`
-
-- Remove OrganizationalUnit and LegalEntity contracts/components, including `src/components/Organizational*`, `src/hooks/useOrganizationalUnitsWithOffline.ts`, `src/pages/Organization/OrganizationPage.tsx`, and relevant generated types/tests. Remove BWR file-export UI and copy.
-- Update `src/contexts/AuthContext.tsx`, `src/lib/offlineSessionState.ts`, `src/lib/clientStateCleanup.ts`, route guards, and offline storage for priority-derived membership states, active-only `ask`/`resume_last`, restricted onboarding/self-service context, switch invalidation, and complete Tenant cache clearing.
-- Add UI for invitation/registration, explicit grant/scope/validity management, `linked_employee` self-service, establishment history, document visibility, and only supported encrypted-field searches.
-- Test that planned/suspended/ended memberships cannot be selected, basis loss changes suspended to ended, historical memberships do not preserve global Users, switches expose no stale Tenant data, account-existence disclosure is neutral, and IndexedDB/offline vault boundaries hold.
-
-### `SecPal/android`
-
-- Current native authentication and bridge components must bind bearer-token/device
-  context to an active membership.
-- Membership switching and revocation clear token- and Tenant-dependent
-  native/browser caches. Planned, suspended, and ended memberships cannot become
-  device context.
-- Preserve current Device Owner and profile-owner semantics independently from
-  membership authorization; neither ownership mode nor membership context is
-  inferred from the other.
-- Extend the current Keystore-token, native-auth, membership-context,
-  Device Owner/profile-owner, and logout tests for context switching, invalid
-  membership, credential revocation, cache clearing, and redaction. Raw tokens
-  and sensitive decrypted values remain outside JavaScript.
-
-### `SecPal/secpal.app`
-
-- The public site has no functional Tenant/HR domain. Relevant future touchpoints are invitation/registration links and privacy/security text in `src/i18n/*` and privacy pages.
-- Decide before implementation whether public invitation/registration stays on `app.secpal.dev`. Public behavior must disclose neither Tenant context nor account existence and must describe encryption/retention accurately.
-- Domain and copy tests must prevent unsupported privacy claims or impermissible Tenant resolution.
-
-### `SecPal/.github`
-
-- Mark superseded ADRs and `docs/adr/README.md` consistently against this accepted baseline. Align `docs/openapi.md`, `docs/legal-compliance.md`, `docs/feature-requirements.md`, architecture guidance, and validation scripts.
-- Track the separate Global Identity Key security design/ADR and repository-specific implementation sub-issues before implementation begins.
-- Ensure reusable checks reject old TenantKey-as-Tenant assumptions, deprecated API surfaces, domain-policy drift, and unlicensed architecture documentation.
-
-## Open detail decisions before implementation phases
+## Design details outside this decision
 
 1. Names, key types, constraints, and delete/soft-delete semantics of new tables beyond the binding Tenant/TenantKey and personal-data invariants.
 2. Concrete Tenant key hierarchy and operational recovery/rotation processes while preserving the `Tenant → TenantKey` boundary.
@@ -468,18 +389,6 @@ Negative consequences are new Tenant and membership context infrastructure, a se
 11. Tenant-command interface, operator authorization, seed content, bootstrap invitation parameters, and audit shape.
 12. Customer-portal document-release model and whether Customer users may access additional Tenants.
 13. Specialized encrypted search requirements beyond the binding equality searches, including leakage analysis for any additional index.
-
-## Implementation order
-
-Use ADR-015 for Global Identity Key security throughout implementation.
-
-1. Define the clean Tenant/TenantKey, User, membership, Employee, period and terms, access, encryption, and history schemas and API contracts.
-2. Implement API key resolution, context, membership lifecycle, authorization, encryption, BWR-export removal, and tests.
-3. Implement frontend context, cache clearing, search constraints, and new workflows against the contracts.
-4. Adapt Android token/device context and revocation.
-5. Align superseded ADRs, documentation, checks, and public text.
-
-None of these phases introduces compatibility mechanisms for concepts rejected by this ADR.
 
 ## Related work
 
