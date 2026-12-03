@@ -7,15 +7,6 @@ SPDX-License-Identifier: CC0-1.0 -->
 **Date:** 2026-08-24
 **Decision authority:** SecPal maintainers
 
-**Decision provenance:** This ADR records architecture decisions deliberately
-adopted during the August 2026 rebaseline. 2026-08-24 is the durable ADR record
-date, not an assertion that this PR first made those decisions.
-
-The 2026-11-19 Managed refinement under
-[#1347](https://github.com/SecPal/.github/issues/1347) replaces the Rocky
-reference with Fedora CoreOS and admits qualified container infrastructure.
-Earlier Rocky deliveries remain evidence for their original scope.
-
 ## Context
 
 The production runtime requires one auditable host and containment baseline.
@@ -90,11 +81,8 @@ identity platform.
 
 ## Consequences and non-goals
 
-After successor evidence, superseded executable platform paths are retired
-rather than maintained as automatic compatibility obligations. Historical Rocky
-qualification must not be relabeled as FCOS or container-infrastructure proof.
-This ADR does not select application base images or a builder, migrate the
-development host, or authorize customer-production rollout.
+Application image selection and build requirements follow ADR-021. Managed
+Production rollout requires separate acceptance.
 
 ## Relationships
 
