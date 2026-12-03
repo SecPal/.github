@@ -131,38 +131,6 @@ bash scripts/check-domains.sh
 - `0`: No forbidden `secpal.*` variants or deprecated `.app` web-host usages
 - `1`: One or more violations found
 
-### `audit-closed-epics.sh`
-
-Legacy migration-compatibility helper that compares Epic checklist mirrors with
-current issue state. It is report-only; the canonical resolver and GitHub-native
-relationships remain authoritative.
-
-**Usage:**
-
-```bash
-# Audit the full SecPal workspace set
-bash scripts/audit-closed-epics.sh
-
-# Audit a smaller scope
-bash scripts/audit-closed-epics.sh --org SecPal --repo .github --repo api
-```
-
-**What It Checks:**
-
-1. Searches for open and closed Epic issues by label and title
-2. Parses checklist-linked child issues from each epic body
-3. Ignores PR references so merged PR numbers are not mistaken for issues
-4. Reports:
-   - open child issues in closed epics
-   - checked items that point to non-closed issues
-   - stale unchecked checklist items whose child issues are already closed
-
-**Exit Codes:**
-
-- `0`: No checklist issues found
-- `1`: One or more checklist issues found
-- `2`: Usage or dependency error
-
 ### `check-system-requirements.sh`
 
 Validates the local toolchain baseline for the managed SecPal repositories,

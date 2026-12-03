@@ -198,15 +198,6 @@ if [ -f tests/codeql-applicability.sh ]; then
   }
 fi
 
-if [ -f tests/audit-closed-epics.sh ]; then
-  bash tests/audit-closed-epics.sh || {
-    echo "" >&2
-    echo "❌ Closed epic audit regression test failed!" >&2
-    echo "Fix scripts/audit-closed-epics.sh before continuing." >&2
-    exit 1
-  }
-fi
-
 if [ -f tests/pull-request-commit-signatures.sh ]; then
   bash tests/pull-request-commit-signatures.sh || {
     echo "" >&2
