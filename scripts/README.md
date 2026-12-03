@@ -206,8 +206,6 @@ and focused instruction overlays across all repositories.
      the API repository's intentional `CC0-1.0` baseline
    - Preserves exact deliberate `AGPL-3.0-or-later`, `Apache-2.0`, `CC0-1.0`,
      or `MIT` expressions on focused overlays
-   - Rejects the obsolete expression
-     `AGPL-3.0-or-later AND LicenseRef-SecPal-Attribution`
 
 3. **Markdown Linting**
 

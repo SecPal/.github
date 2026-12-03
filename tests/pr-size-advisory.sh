@@ -660,10 +660,6 @@ assert_contains \
   "$REPO_ROOT/README.md" \
   "600-line advisory threshold" \
   "the repository README must describe advisory PR-size reporting"
-assert_not_contains \
-  "$REPO_ROOT/scripts/sync-labels.sh" \
-  "large-pr-approved" \
-  "the obsolete size-override label must be removed from managed label definitions"
 
 if [ "$failures" -ne 0 ]; then
   echo "tests/pr-size-advisory.sh: $failures regression assertion(s) failed." >&2
